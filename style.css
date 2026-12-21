@@ -101,3 +101,19 @@ svg.chart .hit{fill:transparent;cursor:pointer}svg.chart .hit.on{fill:var(--ink)
 details{margin-top:8px;font-size:.88rem}summary{cursor:pointer;color:var(--acc)}
 .wkr{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:6px 0}.wkr .btn{margin:0;flex:0 0 auto}
 @media (max-width:420px){.tv{font-size:1.2rem}.mc{height:26px}}
+/* 出題形式・お気に入り・メモ */
+.tabs .tab{font-size:.82rem;padding:8px 2px}
+.fmt{display:inline-block;font-size:.72rem;color:var(--card);background:var(--acc);border-radius:4px;padding:0 6px;margin-right:6px;vertical-align:1px}
+.qterm{font-size:1.25rem;font-weight:700;margin:0 0 12px;padding:8px 12px;border-left:4px solid var(--acc);background:var(--bg);border-radius:6px}
+.box.clz{margin:0 0 14px;font-size:1rem}
+.blank{display:inline-block;min-width:3.5em;text-align:center;border-bottom:2px solid var(--acc);color:var(--acc);font-weight:700}
+.opt.long{font-size:.92rem;line-height:1.6}
+.tfrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}.opt.tf{text-align:center;font-weight:700;font-size:1.05rem}
+.abtns{display:flex;flex-wrap:wrap}
+.btn.fav.on{color:var(--star);border-color:var(--star)}
+.fv{color:var(--star)}
+.badge.mb{color:var(--acc);border-color:var(--acc)}
+.tfinfo{font-size:.9rem;margin:8px 0}
+textarea.memo{font:15px/1.6 inherit;font-family:inherit;background:var(--card)}
+.box.memo{border-left:4px solid var(--star)}
+.fmts label{white-space:nowrap}

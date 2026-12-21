@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.2.0";
+var APP_VERSION = "1.3.0";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -31,7 +31,7 @@ function applyContent(c) {
   var keys = Object.keys(AB).sort(function (a, b) { return b.length - a.length; }).map(function (s) { return s.replace(/[.*+?^${}()|[\]\\\/&]/g, "\\$&"); });
   ABRE = keys.length ? new RegExp("(^|[^A-Za-z0-9])(" + keys.join("|") + ")(?![A-Za-z0-9])", "g") : null;
   EX = (c.explain && c.explain.items) || {};
-  buildLinks();
+  buildLinks(); buildCloze();
   initFilters();
 }
 function abbrs(text) {
@@ -120,6 +120,7 @@ async function fetchContent() {
                 w:間違いの累計, lv:間隔反復の段階, due:次に出す時刻, lt:段階を更新した時刻}
    days["YYYY-MM-DD"] = [解答数, 正解数]   conf["正解ID>選んだID"] = 取り違えた回数
    set = {exam:"YYYY-MM-DD", goal:1日の目標問題数, t:変更時刻}
+   fav[id] = [1=お気に入り/0=外した, 変更時刻]   memo[id] = [メモ本文, 変更時刻]（どちらも最後に変更した端末のものを使う）
    G = 復習リストを空にした時刻
    間隔反復の段階は、全端末のうち最後に更新した端末のものを使う */
 var DEV = LS.get("dev", null);
@@ -129,11 +130,11 @@ var P = LS.get("prog", null) || { fmt: "sg-progress", v: 1, dev: DEV.id, name: D
 var OTH = LS.get("oth", {});                 // 他端末: {端末ID: {sha, data}}
 var SY = LS.get("sync", { mySha: null, dirty: false, last: 0 });
 var MS = {}, MM = {};                        // 合算した解答回数・間違い回数
-var SR = {}, WW = {}, DAYS = {}, CONF = {}, SET = { exam: "", goal: 30 };
+var SR = {}, WW = {}, DAYS = {}, CONF = {}, SET = { exam: "", goal: 30 }, FAV = {}, MEMO = {};
 function devs() { var a = [P]; Object.keys(OTH).forEach(function (k) { a.push(OTH[k].data); }); return a; }
 function clearTime(id, ds) { var x = 0; ds.forEach(function (d) { var r = d.terms[id]; if ((d.G || 0) > x) x = d.G; if (r && r.x > x) x = r.x; }); return x; }
 function recompute() {
-  var ds = devs(), st = null; MS = {}; MM = {}; SR = {}; WW = {}; DAYS = {}; CONF = {};
+  var ds = devs(), st = null, fv = {}, mm = {}; MS = {}; MM = {}; SR = {}; WW = {}; DAYS = {}; CONF = {}; FAV = {}; MEMO = {};
   TERMS.forEach(function (t) {
     var id = t.id, s = 0, m = 0, w = 0, b = null, x = clearTime(id, ds);
     ds.forEach(function (d) {
@@ -152,7 +153,10 @@ function recompute() {
     Object.keys(dy).forEach(function (k) { var a = DAYS[k] || (DAYS[k] = [0, 0]); a[0] += dy[k][0] || 0; a[1] += dy[k][1] || 0; });
     Object.keys(cf).forEach(function (k) { CONF[k] = (CONF[k] || 0) + cf[k]; });
     if (d.set && (!st || (d.set.t || 0) > (st.t || 0))) st = d.set;
+    [[d.fav, fv], [d.memo, mm]].forEach(function (x) { var src = x[0] || {}; Object.keys(src).forEach(function (k) { if (!x[1][k] || src[k][1] > x[1][k][1]) x[1][k] = src[k]; }); });
   });
+  Object.keys(fv).forEach(function (k) { if (fv[k][0] && BYID[k]) FAV[k] = 1; });
+  Object.keys(mm).forEach(function (k) { if (mm[k][0] && BYID[k]) MEMO[k] = mm[k][0]; });
   SET = { exam: (st && st.exam) || "", goal: (st && +st.goal) || 30 };
 }
 
@@ -195,6 +199,15 @@ function rec(id, ok, pick) {
   if (pick) { var cf = P.conf || (P.conf = {}), k = id + ">" + pick; cf[k] = (cf[k] || 0) + 1; }
   touch();
 }
+function setFav(id, on) { (P.fav || (P.fav = {}))[id] = [on ? 1 : 0, now()]; touch(); }
+function setMemo(id, text) { text = String(text).trim(); if ((MEMO[id] || "") === text) return false; (P.memo || (P.memo = {}))[id] = [text, now()]; touch(); return true; }
+function favBtn(id) { return '<button class="btn alt fav' + (FAV[id] ? ' on' : '') + '" data-fav="' + id + '" aria-pressed="' + (FAV[id] ? 'true' : 'false') + '">' + (FAV[id] ? '★ お気に入り' : '☆ お気に入りに入れる') + '</button>'; }
+document.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-fav]"); if (!b) return;
+  var id = b.dataset.fav, on = !FAV[id]; setFav(id, on);
+  document.querySelectorAll('[data-fav="' + id + '"]').forEach(function (x) { x.outerHTML = favBtn(id); });
+  toast(on ? "お気に入りに入れました" : "お気に入りから外しました");
+});
 function clearMiss(id) { var r = mine(id); r.x = now(); r.m = 0; srsSet(id, 5, sod(now()) + IV[5] * DAY); touch(); }
 function clearAllMiss() { P.G = now(); Object.keys(P.terms).forEach(function (k) { P.terms[k].m = 0; }); touch(); }
 function persist() { LS.set("prog", P); LS.set("sync", SY); }
@@ -315,18 +328,22 @@ async function buildOffline() {
 }
 
 /* ---------- 出題条件 ---------- */
+var QF = LS.get("qfmt", "def"), QFN = { def: "説明→用語", rev: "用語→説明", cloze: "穴埋め", tf: "○×", mix: "ミックス" };
 var view = "home", tab = "n", F, size = LS.get("qsize", "5"), list, idx, right, wrong, mode, done;
 function initFilters() {
   F = LS.get("filters", null) || { n: { ch: {}, imp: { 2: true, 1: true, 0: true }, unseen: false }, r: { ch: {}, imp: { 2: true, 1: true, 0: true }, min: 1 }, v: { ch: {}, imp: { 2: true, 1: true, 0: true }, range: "all", min: 1 } };
-  Object.keys(CH).forEach(function (k) { ["n", "r", "v"].forEach(function (t) { if (!(k in F[t].ch)) F[t].ch[k] = true; }); });
+  if (!F.f) F.f = { ch: {}, imp: { 2: true, 1: true, 0: true } };
+  Object.keys(CH).forEach(function (k) { ["n", "r", "f", "v"].forEach(function (t) { if (!(k in F[t].ch)) F[t].ch[k] = true; }); });
 }
 function saveF() { LS.set("filters", F); }
 function pool(t) {
   var f = F[t];
   return TERMS.filter(function (q) {
     if (!f.ch[q.ch] || !f.imp[q.imp]) return false;
-    if (t === "n") return !f.unseen || !MS[q.id];
-    if (t === "v") return f.range === "all" || (f.range === "unseen" ? !MS[q.id] : isDue(q.id));
+    if (t === "n") return (!f.unseen || !MS[q.id]) && (QF !== "cloze" || !!CLZ[q.id]);
+    if (t === "v") return f.range === "all" || (f.range === "unseen" ? !MS[q.id] : f.range === "fav" ? FAV[q.id] : isDue(q.id));
+    if (t !== "v" && QF === "cloze" && !CLZ[q.id]) return false;
+    if (t === "f") return !!FAV[q.id];
     return isDue(q.id);
   });
 }
@@ -338,7 +355,7 @@ function home() {
   $("no").textContent = "ホーム（全" + TERMS.length + "語）"; $("sc").textContent = "";
   var f = F[tab], nd = TERMS.filter(function (q) { return isDue(q.id); }).length;
   var h = dash(nd);
-  h += '<h2>一問一答・音声</h2><div class="tabs"><button class="tab' + (tab === "n" ? " on" : "") + '" data-t="n">通常モード</button><button class="tab' + (tab === "r" ? " on" : "") + '" data-t="r">復習（' + nd + '語）</button><button class="tab' + (tab === "v" ? " on" : "") + '" data-t="v">音声モード</button></div>';
+  h += '<h2>一問一答・音声</h2><div class="tabs"><button class="tab' + (tab === "n" ? " on" : "") + '" data-t="n">通常モード</button><button class="tab' + (tab === "r" ? " on" : "") + '" data-t="r">復習（' + nd + '）</button><button class="tab' + (tab === "f" ? " on" : "") + '" data-t="f">お気に入り（' + Object.keys(FAV).length + '）</button><button class="tab' + (tab === "v" ? " on" : "") + '" data-t="v">音声</button></div>';
   h += '<h2>章</h2>';
   Object.keys(CH).forEach(function (k) {
     var a = TERMS.filter(function (q) { return String(q.ch) === k; }), s = a.filter(function (q) { return MS[q.id]; }).length, m = a.filter(function (q) { return isDue(q.id); }).length;
@@ -349,7 +366,7 @@ function home() {
   [2, 1, 0].forEach(function (v) { h += '<label><input type="checkbox" data-i="' + v + '"' + (f.imp[v] ? " checked" : "") + '>' + IMPS[v] + ' <span class="src">' + TERMS.filter(function (q) { return q.imp === v; }).length + '語</span></label>'; });
   h += '</div>';
   if (tab === "v") {
-    h += '<h2>聞く範囲</h2><p class="row"><select id="range"><option value="all">すべて</option><option value="unseen">まだ解答していない用語</option><option value="miss">今日の復習（間隔反復）</option></select></p>';
+    h += '<h2>聞く範囲</h2><p class="row"><select id="range"><option value="all">すべて</option><option value="unseen">まだ解答していない用語</option><option value="miss">今日の復習（間隔反復）</option><option value="fav">お気に入り</option></select></p>';
     h += '<h2>音声の種類</h2><label class="row"><input type="radio" name="kind" value="recall"' + (V.kind === "recall" ? " checked" : "") + '>思い出し型：概要 → 考える間 → 答え（用語）</label><label class="row"><input type="radio" name="kind" value="flow"' + (V.kind === "flow" ? " checked" : "") + '>聞き流し：用語 → 概要</label>';
     h += '<h2>読み上げの設定</h2><p class="row">速さ <select id="rate"><option value="0.8">ゆっくり</option><option value="1">ふつう</option><option value="1.2">やや速い</option><option value="1.5">速い</option></select>　考える間 <select id="gap"><option value="3">3秒</option><option value="4">4秒</option><option value="6">6秒</option><option value="8">8秒</option></select></p>';
     h += '<p class="row">繰り返し <select id="rep"><option value="1">1回</option><option value="2">2回</option></select>　順番 <select id="order"><option value="rand">ランダム</option><option value="seq">章・節の順</option></select>　件数 <select id="num"><option value="10">10語</option><option value="20">20語</option><option value="50">50語</option><option value="0">全部</option></select></p>';
@@ -358,9 +375,11 @@ function home() {
     h += '<p class="note">端末のブラウザの読み上げ機能を使います。声の質は端末によって違います。画面を消したりほかのアプリに切り替えたりすると、止まることがあります。思い出し型で「思い出せなかった」を押した用語は、すぐ復習の対象になります。</p>';
   } else if (tab === "n") h += '<h2>出題する問題</h2><label class="row"><input type="checkbox" id="unseen"' + (f.unseen ? " checked" : "") + '>まだ解答していない問題だけ出す</label>';
   if (tab !== "v") {
+    h += '<h2>出題形式</h2><div class="chips fmts">' + Object.keys(QFN).map(function (k) { return '<label><input type="radio" name="qf" value="' + k + '"' + (QF === k ? ' checked' : '') + '>' + QFN[k] + '</label>'; }).join("") + '</div>';
+    h += '<p class="note" id="qfnote"></p>';
     h += '<p class="row">1回の問題数 <select id="size"><option value="5">5問</option><option value="10">10問</option><option value="20">20問</option></select></p>';
     h += '<p class="count" id="cnt"></p><button class="btn" id="go">始める</button>';
-    h += '<p class="note">' + (tab === "n" ? '「まだ解答していない問題だけ」を外したときも、解いた回数が少ない用語から優先して出題します。' : '復習の日が来た用語を出します（間隔反復）。正解すると次は3日後、7日後、14日後…と間隔が広がります。間違えた用語は、その回の最後にもう一度出し、翌日以降も早めに戻ってきます。') + '</p>';
+    h += '<p class="note">' + (tab === "n" ? '「まだ解答していない問題だけ」を外したときも、解いた回数が少ない用語から優先して出題します。' : tab === "f" ? 'お気に入りに入れた用語を出します（復習の日が来たもの、解いた回数が少ないものを優先）。お気に入りは、解答後の画面か用語辞典の「☆」で入れられます。' : '復習の日が来た用語を出します（間隔反復）。正解すると次は3日後、7日後、14日後…と間隔が広がります。間違えた用語は、その回の最後にもう一度出し、翌日以降も早めに戻ってきます。') + '</p>';
   }
   h += '<p class="note">' + (EMB ? '記録はこのブラウザに保存されます。オンライン版と合わせるには「設定」の書き出し・読み込みを使います。' : '記録は自動でGitHubに保存され、ほかの端末と同期します。') + '</p>';
   $("box").innerHTML = h;
@@ -372,7 +391,9 @@ function home() {
   $("all").onclick = function () { var on = ![].every.call(cbs, function (c) { return c.checked; }); cbs.forEach(function (c) { c.checked = on; f.ch[c.dataset.k] = on; }); saveF(); cnt(); };
   if ($("unseen")) $("unseen").onchange = function () { f.unseen = this.checked; saveF(); cnt(); };
   if ($("size")) { $("size").value = size; $("size").onchange = function () { size = this.value; LS.set("qsize", size); }; }
-  $("go").onclick = function () { tab === "v" ? startVoice() : start(tab === "r"); };
+  $("go").onclick = function () { tab === "v" ? startVoice() : start(tab); };
+  $("box").querySelectorAll("input[name=qf]").forEach(function (r) { r.onchange = function () { QF = r.value; LS.set("qfmt", QF); qfNote(); cnt(); }; });
+  qfNote();
   if (tab === "v") {
     $("range").value = f.range; $("range").onchange = function () { f.range = this.value; saveF(); cnt(); };
     $("box").querySelectorAll("input[name=kind]").forEach(function (r) { r.onchange = function () { V.kind = r.value; saveV(); }; });
@@ -431,7 +452,7 @@ function mapSel(sec) {
   var h = '<div class="box"><p><b>' + esc(secName(sec)) + '</b>（' + esc(CH[st.terms[0].ch]) + '）</p><p>' + STEPS[st.step] + '・全' + st.n + '語／解答済 ' + st.seen + '語／定着 ' + st.good + '語／今日の復習 ' + st.due + '語</p>';
   h += '<button class="btn" id="secgo">この節を' + size + '問解く</button><button class="btn alt" id="secx">閉じる</button></div>';
   $("msel").innerHTML = h;
-  $("secgo").onclick = function () { start(false, st.terms); };
+  $("secgo").onclick = function () { start("s", st.terms); };
   $("secx").onclick = function () { MAPSEL = null; $("msel").innerHTML = ""; $("box").querySelectorAll(".mc.sel").forEach(function (b) { b.classList.remove("sel"); }); };
 }
 function dashWire() {
@@ -442,57 +463,89 @@ function dashWire() {
   $("box").querySelectorAll(".mc[data-sec]").forEach(function (b) { b.onclick = function () { mapSel(+b.dataset.sec); }; });
   if (MAPSEL != null) mapSel(MAPSEL);
 }
+function qfNote() {
+  var n = $("qfnote"); if (!n) return;
+  n.textContent = { def: "説明文を読んで、当てはまる用語を4つから選びます。", rev: "用語を見て、正しい説明を4つから選びます。", cloze: "ほかの用語の解説文から、〇〇に入る用語を4つから選びます（材料がある約" + Object.keys(CLZ).length + "語が対象）。", tf: "用語と説明の組み合わせが正しいか（○）、誤りか（×）を答えます。誤りの説明は、同じ節のよく似た用語のものです。", mix: "4つの形式を1問ずつ混ぜて出します。" }[QF];
+}
 function cnt() { if (tab === "v" && !window.speechSynthesis) return; var n = pool(tab).length; $("cnt").textContent = tab === "v" ? "条件に合う用語：" + n + "語" : "条件に合う問題：" + n + "問"; $("go").disabled = !n; }
 
-/* ---------- 4択クイズ ---------- */
-var base, retried, custom;
-function start(review, sec) {
-  mode = review ? "r" : sec ? "s" : "n"; custom = sec || null;
-  var p = shuf(sec || pool(review ? "r" : "n"));
-  if (review) p.sort(dueSort);
-  else if (sec) p.sort(function (a, b) { var x = isDue(a.id) ? 0 : !MS[a.id] ? 1 : 2, y = isDue(b.id) ? 0 : !MS[b.id] ? 1 : 2; return x - y || (MS[a.id] || 0) - (MS[b.id] || 0); });
-  else p.sort(function (a, b) { return (MS[a.id] || 0) - (MS[b.id] || 0); });
+/* ---------- 一問一答（説明→用語／用語→説明／穴埋め／○×） ---------- */
+var base, retried, custom, cur;
+function prio(a, b) { var x = isDue(a.id) ? 0 : !MS[a.id] ? 1 : 2, y = isDue(b.id) ? 0 : !MS[b.id] ? 1 : 2; return x - y || (MS[a.id] || 0) - (MS[b.id] || 0); }
+function start(t, sec) {
+  mode = sec ? "s" : t; custom = sec || null;
+  var p = shuf(sec || pool(t));
+  if (t === "r") p.sort(dueSort); else if (sec || t === "f") p.sort(prio); else p.sort(function (a, b) { return (MS[a.id] || 0) - (MS[b.id] || 0); });
   if (!p.length) return;
   list = shuf(p.slice(0, +size)); base = list.length; retried = {}; idx = 0; right = 0; wrong = []; show();
 }
 function choices(q) {
   var out = [q];
-  function add(a) { shuf(a).forEach(function (x) { if (out.length < 4 && out.every(function (o) { return o.term !== x.term; })) out.push(x); }); }
+  function add(a) { shuf(a).forEach(function (x) { if (out.length < 4 && out.every(function (o) { return o.term !== x.term && o.mean !== x.mean; })) out.push(x); }); }
   add(TERMS.filter(function (x) { return x.sec === q.sec; }));
   add(TERMS.filter(function (x) { return x.ch === q.ch; }));
   add(TERMS);
   return shuf(out);
 }
+function selfNamed(o) { return termNames(o).some(function (n) { return n.length >= 2 && o.mean.indexOf(n) >= 0; }); }
+function optText(o) { return o.cloze || o.mean; }
+function makeQ(q) {
+  var f = QF;
+  if (f === "mix") { var a = ["def", "rev", "tf"]; if (CLZ[q.id]) a.push("cloze"); f = a[Math.floor(Math.random() * a.length)]; }
+  if (f === "cloze" && !CLZ[q.id]) f = "def";
+  var c = { q: q, f: f };
+  if (f === "tf") {
+    c.truth = Math.random() < 0.5;
+    if (!c.truth) { c.d = choices(q).filter(function (o) { return o !== q && !selfNamed(o); })[0]; if (!c.d) c.truth = true; }
+    c.stmt = c.truth ? q.mean : c.d.mean;
+  } else {
+    c.opts = choices(q);
+    if (f === "cloze") { var m = CLZ[q.id]; c.cz = m[Math.floor(Math.random() * m.length)]; }
+  }
+  return c;
+}
 function show() {
   view = "quiz";
-  var q = list[idx], opts = choices(q), again = idx >= base; done = false;
-  $("no").textContent = (mode === "r" ? "復習 " : mode === "s" ? "節 " : "") + "問 " + (idx + 1) + " / " + list.length; $("sc").textContent = "正解 " + right + " / " + base;
-  var h = '<p class="ch">' + place(q) + (MM[q.id] ? "（これまでの間違い " + MM[q.id] + "回）" : "") + '</p>';
-  if (again) h += '<p class="again">さっき間違えた問題です。もう一度</p>';
-  h += '<p class="q">次の説明に当てはまる用語は？<br>' + esc(q.cloze || q.mean) + '</p>';
-  opts.forEach(function (o, i) { h += '<button class="opt" data-i="' + i + '">' + (i + 1) + '. ' + esc(o.term) + '</button>'; });
-  h += '<div id="fb"><button class="btn alt" id="idk">わからない</button></div><button class="btn alt" id="quit">メニューへ</button>';
+  var q = list[idx], again = idx >= base, c = cur = makeQ(q); done = false;
+  $("no").textContent = (mode === "r" ? "復習 " : mode === "s" ? "節 " : mode === "f" ? "お気に入り " : "") + "問 " + (idx + 1) + " / " + list.length; $("sc").textContent = "正解 " + right + " / " + base;
+  var h = '<p class="ch"><span class="fmt">' + QFN[c.f] + '</span>' + place(q) + (MM[q.id] ? "（これまでの間違い " + MM[q.id] + "回）" : "") + '</p>';
+  if (again) h += '<p class="again">さっき間違えた用語です。もう一度</p>';
+  if (c.f === "def") h += '<p class="q">次の説明に当てはまる用語は？<br>' + esc(q.cloze || q.mean) + '</p>';
+  else if (c.f === "rev") h += '<p class="q">次の用語の説明として正しいものは？</p><p class="qterm">' + esc(q.term) + '</p>';
+  else if (c.f === "cloze") h += '<p class="q">〇〇に入る用語は？</p><div class="box clz"><p>' + esc(c.cz.s).replace(/〇〇/g, '<span class="blank">〇〇</span>') + '</p></div>';
+  else h += '<p class="q">次の説明は正しい？</p><p class="qterm">' + esc(q.term) + '</p><div class="box clz"><p>' + esc(c.stmt) + '</p></div>';
+  if (c.f === "tf") h += '<div class="tfrow"><button class="opt tf" data-i="0">1. ○ 正しい</button><button class="opt tf" data-i="1">2. × 誤り</button></div>';
+  else c.opts.forEach(function (o, i) { h += '<button class="opt' + (c.f === "rev" ? ' long' : '') + '" data-i="' + i + '">' + (i + 1) + '. ' + esc(c.f === "rev" ? optText(o) : o.term) + '</button>'; });
+  h += '<div id="fb"><button class="btn alt" id="idk">わからない</button></div><button class="btn alt" id="quit">ホームへ</button>';
   $("box").innerHTML = h;
-  $("box").querySelectorAll(".opt").forEach(function (b) { b.onclick = function () { answer(q, opts, +b.dataset.i); }; });
-  $("idk").onclick = function () { answer(q, opts, -1); }; $("quit").onclick = home;
+  $("box").querySelectorAll(".opt").forEach(function (b) { b.onclick = function () { answer(c, +b.dataset.i); }; });
+  $("idk").onclick = function () { answer(c, -1); }; $("quit").onclick = home;
   scrollTo(0, 0);
 }
-function answer(q, opts, i) {
+function answer(c, i) {
   if (done) return; done = true;
-  var ok = i >= 0 && opts[i] === q, again = idx >= base;
-  rec(q.id, ok, !ok && i >= 0 ? opts[i].id : null);
+  var q = c.q, ok, pick = null, again = idx >= base, good;
+  if (c.f === "tf") { ok = i >= 0 && (i === 0) === c.truth; if (!ok && i === 0 && c.d) pick = c.d.id; good = c.truth ? 0 : 1; }
+  else { ok = i >= 0 && c.opts[i] === q; if (!ok && i >= 0) pick = c.opts[i].id; good = c.opts.indexOf(q); }
+  rec(q.id, ok, pick);
   if (!again) { if (ok) right++; else wrong.push(q); }
   if (!ok && !retried[q.id]) { retried[q.id] = 1; list.push(q); }
   $("sc").textContent = "正解 " + right + " / " + base;
-  $("box").querySelectorAll(".opt").forEach(function (b, k) { b.disabled = true; if (opts[k] === q) b.classList.add("ok"); else if (k === i) b.classList.add("ng"); });
-  var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　答え：' + esc(q.term) + '</p>';
+  $("box").querySelectorAll(".opt").forEach(function (b, k) { b.disabled = true; if (k === good) b.classList.add("ok"); else if (k === i) b.classList.add("ng"); });
+  var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　' + (c.f === "tf" ? (c.truth ? 'この説明は正しい（○）' : 'この説明は誤り（×）') : '答え：' + esc(q.term)) + '</p>';
   h += '<p class="nextdue">次の復習：' + (!ok && retried[q.id] && !again ? 'この回の最後にもう一度出します' : esc(dueText(q.id))) + '</p>';
-  h += '<button class="btn alt" data-dict="' + q.id + '">' + esc(q.term) + ' を辞典で詳しく見る' + (EX[q.id] ? '（解説あり）' : '') + '</button>';
-  h += '<div class="box"><p><b>キーワード：</b>' + esc(q.key) + '</p><p><b>意味：</b>' + esc(q.mean) + '</p><p><b>分類：</b>' + place(q) + '</p><p><b>重要度：</b>' + (q.imp ? star(q) : '無印') + '</p><p><b>出典：</b>' + esc(bookLong(q.book)) + '</p></div>';
-  h += '<h2>ほかの選択肢との違い</h2><div class="box"><dl>';
-  opts.forEach(function (o) { if (o !== q) h += '<dt>' + star(o) + tlink(o) + '</dt><dd><b>' + esc(o.key) + '</b>。' + esc(o.mean) + '<br><span class="src">出典：' + SRCS[o.book] + '</span></dd>'; });
-  h += '</dl></div>';
-  var a = abbrs(opts.map(function (o) { return o.term + " " + o.key + " " + o.mean; }).join(" "));
+  h += '<div class="abtns"><button class="btn alt" data-dict="' + q.id + '">' + esc(q.term) + ' を辞典で見る</button>' + favBtn(q.id) + '</div>';
+  if (c.f === "tf" && c.d) h += '<p class="tfinfo">問題の説明は「' + tlink(c.d) + '」のものです。</p>';
+  if (c.f === "cloze" && c.cz.from) h += '<p class="tfinfo">問題文は「' + tlink(BYID[c.cz.from]) + '」の解説から取りました。</p>';
+  h += '<div class="box"><p><b>' + esc(q.term) + '</b></p><p><b>キーワード：</b>' + esc(q.key) + '</p><p><b>意味：</b>' + esc(q.mean) + '</p><p><b>分類：</b>' + place(q) + '</p><p><b>重要度：</b>' + (q.imp ? star(q) : '無印') + '</p><p><b>出典：</b>' + esc(bookLong(q.book)) + '</p></div>';
+  if (MEMO[q.id]) h += '<h2>自分のメモ</h2><div class="box memo"><p>' + esc(MEMO[q.id]).replace(/\n/g, "<br>") + '</p></div>';
+  var others = c.f === "tf" ? (c.d ? [c.d] : []) : c.opts.filter(function (o) { return o !== q; });
+  if (others.length) {
+    h += '<h2>' + (c.f === "tf" ? '問題の説明の用語' : 'ほかの選択肢との違い') + '</h2><div class="box"><dl>';
+    others.forEach(function (o) { h += '<dt>' + star(o) + tlink(o) + '</dt><dd><b>' + esc(o.key) + '</b>。' + esc(o.mean) + '<br><span class="src">出典：' + SRCS[o.book] + '</span></dd>'; });
+    h += '</dl></div>';
+  }
+  var a = abbrs([q].concat(others).map(function (o) { return o.term + " " + o.key + " " + o.mean; }).join(" "));
   if (a.length) { h += '<h2>略語の正式な書き方</h2><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div>'; }
   h += '<button class="btn" id="next">' + (idx + 1 < list.length ? "次の問題" : "結果を見る") + '</button>';
   if (ok && MM[q.id]) h += '<button class="btn alt" id="drop">覚えたので復習を30日後まで延ばす</button>';
@@ -509,7 +562,7 @@ function result() {
   if (wrong.length) { h += '<h2>今回間違えた用語</h2><dl>'; wrong.forEach(function (q) { h += '<dt>' + star(q) + tlink(q) + '</dt><dd>' + esc(q.key) + '<br><span class="src">次の復習：' + esc(dueText(q.id)) + '</span></dd>'; }); h += '</dl>'; }
   h += '<button class="btn" id="again">同じ条件で続ける</button><button class="btn alt" id="home">ホームへ</button>';
   $("box").innerHTML = h;
-  $("again").onclick = function () { if (mode === "s") start(false, custom); else pool(mode === "r" ? "r" : "n").length ? start(mode === "r") : home(); }; $("home").onclick = home;
+  $("again").onclick = function () { if (mode === "s") start("s", custom); else pool(mode).length ? start(mode) : home(); }; $("home").onclick = home;
   scrollTo(0, 0);
 }
 document.addEventListener("keydown", function (e) {
@@ -592,7 +645,7 @@ function records() {
       r.addEventListener("pointerenter", f); r.addEventListener("click", f);
     });
   });
-  $("box").querySelectorAll("[data-wk]").forEach(function (b) { b.onclick = function () { start(false, S[+b.dataset.wk].terms); }; });
+  $("box").querySelectorAll("[data-wk]").forEach(function (b) { b.onclick = function () { start("s", S[+b.dataset.wk].terms); }; });
   $("rback").onclick = home;
   scrollTo(0, 0);
 }
@@ -602,6 +655,42 @@ function records() {
 var LINKRE = null, ALIAS = {};
 /* 一般的すぎてリンクすると読みにくくなる語 */
 var LINKSTOP = ["サーバ", "データ", "ファイル", "ネットワーク", "パスワード", "ログ", "システム", "情報", "認証", "利用者", "プログラム", "ソフトウェア", "コンピュータ", "セキュリティ", "攻撃", "管理者", "アクセス", "メール", "インターネット"];
+/* 穴埋め：ほかの用語の解説文に出てくる用語を〇〇で隠す（材料がない用語は教材の〇〇文を使う） */
+var CLZ = {};
+function termNames(t) {
+  var n = [t.term], m = t.term.match(/^(.+?)（(.+)）$/);
+  if (m) { n.push(m[1]); m[2].split(/[、・，,]/).forEach(function (x) { n.push(x); }); }
+  return n.map(function (x) { return x.trim(); });
+}
+function buildCloze() {
+  CLZ = {}; var al = {}, list = [], own = {};
+  TERMS.forEach(function (t) {
+    own[t.id] = termNames(t).filter(function (x) { return x.length >= 2; });
+    own[t.id].forEach(function (x) { if ((x.length < 3 && !/^[A-Za-z]{3,}$/.test(x)) || al[x] || LINKSTOP.indexOf(x) >= 0) return; al[x] = t.id; list.push(x); });
+  });
+  if (!list.length) return;
+  list.sort(function (a, b) { return b.length - a.length; });
+  var B = "(?<![A-Za-z0-9ァ-ヺー])", A = "(?![A-Za-z0-9ァ-ヺー])", re;
+  try { re = new RegExp(B + "(?:" + list.map(reEsc).join("|") + ")" + A, "g"); } catch (e) { return; }
+  TERMS.forEach(function (t) {
+    var x = EX[t.id]; if (!x) return;
+    [x.short].concat(x.points || [], x.example ? [x.example] : [], x.measures || []).forEach(function (txt) {
+      String(txt || "").split(/(?<=。)/).forEach(function (snt) {
+        if (snt.length < 15) return;
+        var ids = {}, m; re.lastIndex = 0;
+        while ((m = re.exec(snt))) ids[al[m[0]]] = 1;
+        Object.keys(ids).forEach(function (id) {
+          if (id === t.id) return;
+          var hide = own[id].slice().sort(function (a, b) { return b.length - a.length; }).map(reEsc).join("|"), out;
+          try { out = snt.replace(new RegExp(B + "(?:" + hide + ")" + A, "g"), "〇〇"); } catch (e) { return; }
+          if (out.indexOf("〇〇") < 0 || out.replace(/〇〇/g, "").length < 24 || /^(この|その|これ|それ|ここ|そこ|こう|そう|同様|また|ただし|一方)/.test(out)) return;
+          (CLZ[id] || (CLZ[id] = [])).push({ s: out.trim(), from: t.id });
+        });
+      });
+    });
+  });
+  TERMS.forEach(function (t) { if (!CLZ[t.id] && t.cloze && t.cloze.indexOf("〇〇") >= 0) CLZ[t.id] = [{ s: t.cloze, from: null }]; });
+}
 function reEsc(x) { return x.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&"); }
 function buildLinks() {
   ALIAS = {}; var al = [];
@@ -630,7 +719,7 @@ function linkify(s, self, used) {
   }
   return out + esc(s.slice(last));
 }
-function tlink(t) { return '<a href="#" class="tl" data-id="' + t.id + '">' + esc(t.term) + '</a>' + (EX[t.id] ? ' <span class="badge">解説</span>' : ''); }
+function tlink(t) { return '<a href="#" class="tl" data-id="' + t.id + '">' + esc(t.term) + '</a>'; }
 document.addEventListener("click", function (e) {
   var a = e.target.closest && e.target.closest("[data-id].tl, [data-dict]");
   if (!a) return;
@@ -638,7 +727,7 @@ document.addEventListener("click", function (e) {
 });
 
 /* 一覧（検索） */
-var DQ = { q: "", ch: "", imp: "", ex: false, n: 60 };
+var DQ = { q: "", ch: "", imp: "", ex: false, fav: false, memo: false, n: 60 };
 function normQ(s) {
   return String(s).toLowerCase().replace(/[ぁ-ゖ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); })
     .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[\s　]/g, "");
@@ -647,17 +736,18 @@ function dict() {
   if (VP) { stopSpeech(); VP = null; }
   view = "dict";
   $("no").textContent = "用語辞典（全" + TERMS.length + "語・解説 " + Object.keys(EX).length + "語）"; $("sc").textContent = "";
-  var h = '<input type="text" id="dq" placeholder="用語・略語・意味で検索（例：XSS、ぼっと）" aria-label="検索" value="' + esc(DQ.q) + '">';
+  var h = '<input type="text" id="dq" placeholder="用語・略語・意味・メモで検索（例：XSS、ぼっと）" aria-label="検索" value="' + esc(DQ.q) + '">';
   h += '<p class="row"><select id="dch"><option value="">すべての章</option>' + Object.keys(CH).map(function (k) { return '<option value="' + esc(k) + '">' + esc(CH[k]) + '</option>'; }).join("") + '</select> ';
   h += '<select id="dimp"><option value="">重要度すべて</option><option value="2">◎だけ</option><option value="1">○以上</option></select></p>';
-  h += '<label class="row"><input type="checkbox" id="dex"' + (DQ.ex ? " checked" : "") + '>詳しい解説がある用語だけ</label>';
+  h += '<div class="chips"><label><input type="checkbox" id="dfav"' + (DQ.fav ? " checked" : "") + '>★ お気に入りだけ（' + Object.keys(FAV).length + '）</label><label><input type="checkbox" id="dmemo"' + (DQ.memo ? " checked" : "") + '>メモがある用語だけ（' + Object.keys(MEMO).length + '）</label></div>';
   h += '<p class="count" id="dcnt"></p><div id="dlist"></div><button class="btn" id="dback">メニューへ戻る</button>';
   $("box").innerHTML = h;
   $("dch").value = DQ.ch; $("dimp").value = DQ.imp;
   $("dq").oninput = function () { DQ.q = this.value; DQ.n = 60; dlist(); };
   $("dch").onchange = function () { DQ.ch = this.value; DQ.n = 60; dlist(); };
   $("dimp").onchange = function () { DQ.imp = this.value; DQ.n = 60; dlist(); };
-  $("dex").onchange = function () { DQ.ex = this.checked; DQ.n = 60; dlist(); };
+  $("dfav").onchange = function () { DQ.fav = this.checked; DQ.n = 60; dlist(); };
+  $("dmemo").onchange = function () { DQ.memo = this.checked; DQ.n = 60; dlist(); };
   $("dback").onclick = home;
   dlist(); scrollTo(0, 0);
 }
@@ -666,12 +756,13 @@ function dlist() {
   TERMS.forEach(function (t) {
     if (DQ.ch && String(t.ch) !== DQ.ch) return;
     if (DQ.imp && t.imp < +DQ.imp) return;
-    if (DQ.ex && !EX[t.id]) return;
+    if (DQ.fav && !FAV[t.id]) return;
+    if (DQ.memo && !MEMO[t.id]) return;
     var score = 0;
     if (q) {
       var name = normQ(t.term), ab = abbrs(t.term).map(function (k) { return normQ(AB[k]); }).join(" ");
       if (name.indexOf(q) === 0) score = 3; else if (name.indexOf(q) >= 0) score = 2;
-      else if (normQ(t.key + t.mean + ab + (EX[t.id] ? EX[t.id].short : "")).indexOf(q) >= 0) score = 1;
+      else if (normQ(t.key + t.mean + ab + (EX[t.id] ? EX[t.id].short : "") + (MEMO[t.id] || "")).indexOf(q) >= 0) score = 1;
       else return;
     }
     res.push([score, t]);
@@ -681,7 +772,7 @@ function dlist() {
   var h = '';
   res.slice(0, DQ.n).forEach(function (r) {
     var t = r[1];
-    h += '<button class="drow" data-dict="' + t.id + '"><span class="dt">' + star(t) + esc(t.term) + (EX[t.id] ? ' <span class="badge">解説</span>' : '') + '</span><span class="dk">' + esc(t.key) + '</span></button>';
+    h += '<button class="drow" data-dict="' + t.id + '"><span class="dt">' + (FAV[t.id] ? '<span class="fv" aria-label="お気に入り">★</span> ' : '') + star(t) + esc(t.term) + (MEMO[t.id] ? ' <span class="badge mb">メモ</span>' : '') + '</span><span class="dk">' + esc(t.key) + '</span></button>';
   });
   if (res.length > DQ.n) h += '<button class="btn alt" id="dmore">さらに表示（残り ' + (res.length - DQ.n) + '語）</button>';
   $("dlist").innerHTML = h;
@@ -704,7 +795,7 @@ function renderTerm() {
   if (!DS.length) { ov.hidden = true; document.body.classList.remove("ovon"); return; }
   var t = BYID[DS[DS.length - 1]], x = EX[t.id], used = {}, L = function (s) { return linkify(s, t.id, used); };
   var h = '<p class="ch">' + place(t) + '</p><h1 class="term">' + star(t) + esc(t.term) + '</h1>';
-  h += '<p class="kw">' + esc(t.key) + '</p>';
+  h += '<p class="kw">' + esc(t.key) + '</p>' + favBtn(t.id);
   if (x) {
     h += '<div class="box short"><p>' + L(x.short) + '</p></div>';
     if (x.points && x.points.length) h += '<h2>ポイント</h2><ul class="pl">' + x.points.map(function (p) { return '<li>' + L(p) + '</li>'; }).join("") + '</ul>';
@@ -724,11 +815,15 @@ function renderTerm() {
   if (a.length) { h += '<h2>略語の正式な書き方</h2><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div>'; }
   var sib = TERMS.filter(function (o) { return o.sec === t.sec && o !== t; });
   if (sib.length) h += '<h2>同じ節（' + esc(META.sections[t.sec]) + '）の用語</h2><p class="sib">' + sib.map(function (o) { return star(o) + '<a href="#" class="tl" data-id="' + o.id + '">' + esc(o.term) + '</a>'; }).join("　") + '</p>';
+  h += '<h2>自分のメモ</h2><textarea id="memo" class="memo" rows="3" placeholder="覚え方、間違えた理由、本のページなど（自動で保存・同期されます）" aria-label="メモ">' + esc(MEMO[t.id] || "") + '</textarea><p class="note" id="memomsg" role="status"></p>';
   h += '<h2>自分の記録</h2><p>解答 ' + (MS[t.id] || 0) + '回・間違い ' + (WW[t.id] || 0) + '回・次の復習 ' + esc(dueText(t.id)) + '</p>';
   var sp = [];
   if (x && x.src) { if (x.src.text) sp.push('テキスト ' + x.src.text); if (x.src.tettei) sp.push('徹底攻略 ' + x.src.tettei); }
   h += '<p class="src">出典：' + esc(bookLong(t.book)) + (sp.length ? '<br>参照ページ：' + esc(sp.join('／')) : '') + '</p>';
   $("ovbody").innerHTML = h;
+  var mt = null, mid = t.id, ta = $("memo"), saveMemo = function () { clearTimeout(mt); if (setMemo(mid, ta.value)) $("memomsg").textContent = "保存しました"; };
+  ta.oninput = function () { $("memomsg").textContent = ""; clearTimeout(mt); mt = setTimeout(saveMemo, 1200); };
+  ta.onblur = saveMemo;
   $("ovback").textContent = DS.length > 1 ? "← " + BYID[DS[DS.length - 2]].term : "← 戻る";
   ov.hidden = false; document.body.classList.add("ovon"); ov.scrollTop = 0;
 }
