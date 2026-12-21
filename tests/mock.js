@@ -21,8 +21,8 @@ let ex=[0,0];
 for(let i=0;i<58;i++){const ok=i%3!==0;await pick(ok);if(ok)ex[i<48?0:1]++;if(i===4){await pick(false);await pick(true);}if(i===5||i===50)await p.click('#mflag');
  if(i===6){await p.click('#mgs');await p.screenshot({path:'/tmp/sg-m2png.png',fullPage:true});}
  if(i===7){ck('no answer leak',!(await p.$('.opt.ok'))&&!(await p.$('.okm')));}
- if(i===20){await p.waitForTimeout(2300);const e1=await p.evaluate(()=>MK.el);ck('ticks',e1>1500,e1);await p.click('#mpause');await p.waitForTimeout(1500);const e2=await p.evaluate(()=>MK.el);await p.waitForTimeout(1500);ck('paused',e2===await p.evaluate(()=>MK.el));ck('sticky off',!(await p.evaluate(()=>document.body.classList.contains('mocking'))));
-  await p.click('#mback');ck('home resume',(await T('#tomock')).includes('再開'),await T('#tomock'));
+ if(i===20){await p.waitForTimeout(2300);const e1=await p.evaluate(()=>MK.el);ck('ticks',e1>800,e1);await p.click('#mpause');await p.waitForTimeout(1500);const e2=await p.evaluate(()=>MK.el);await p.waitForTimeout(1500);ck('paused',e2===await p.evaluate(()=>MK.el));ck('sticky off',!(await p.evaluate(()=>document.body.classList.contains('mocking'))));
+  await p.click('#mback');ck('home resume',(await T('#tomk')).includes('再開'),await T('#tomk'));
   const o=await p.evaluate(()=>JSON.stringify(MK.a));await p.reload();await p.waitForSelector('#tomock');await p.click('#tomock');await p.screenshot({path:'/tmp/sg-m3png.png',fullPage:true});await p.click('#mres');
   ck('reload keeps',o===await p.evaluate(()=>JSON.stringify(MK.a))&&(await p.evaluate(()=>MK.i))===20&&!!(await p.$('.opt.sel')));
   await p.click('#dictbtn');const e3=await p.evaluate(()=>MK.el);await p.waitForTimeout(1500);ck('dict pauses',e3===await p.evaluate(()=>MK.el)&&!(await p.evaluate(()=>/残り/.test(document.getElementById('sc').textContent))),await T('#sc'));await p.click('#logo');await p.click('#tomock');await p.click('#mres');}

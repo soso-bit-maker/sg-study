@@ -1,7 +1,7 @@
 // 用語辞典
 const { chromium, ck, OFF, run } = require('./lib');
 run(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:400,height:860}});
-const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.addInitScript(()=>localStorage.setItem("sgo_cond","true"));const errs=[];p.on('pageerror',e=>errs.push(e.message));
 await p.goto(OFF);await p.waitForSelector('#todict');
 await p.click('#todict'); console.log(await p.textContent('#no'), await p.textContent('#dcnt'));
 await p.fill('#dq','xss'); console.log('xss ->',await p.textContent('#dcnt'), (await p.textContent('#dlist')).slice(0,40));

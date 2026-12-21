@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.7.0";
+var APP_VERSION = "1.8.0";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -33,7 +33,7 @@ function drawWarn() {
 
 /* ---------- 教材データ ---------- */
 var META, TERMS = [], AB = {}, BYID = {}, ABRE = null, CH = {}, EX = {}, QA = [], QB = [], YM = {}, TQ = {};
-var IMPS = ["無印", "○", "◎"], SRCS = ["テキスト", "徹底攻略", "テキスト・徹底攻略"];
+var IMPS = ["無印", "○", "◎"], IMPL = ["無印（余裕があれば）", "○ 重要", "◎ 最重要"], SRCS = ["テキスト", "徹底攻略", "テキスト・徹底攻略"];
 function bookLong(b) {
   var B = META.books.map(function (x) { return x.short + "（『" + x.title + "』）"; });
   return b === 2 ? B.join("／") : B[b];
@@ -213,12 +213,14 @@ function mergeP(a, b) {
   return o;
 }
 var MS = {}, MM = {};                        // 合算した解答回数・間違い回数
-var QS = {}, QL = {}, QW = {};
+var QS = {}, QL = {}, QW = {}, QR = {};      // QR：科目A・Bの復習 {lv, due}
 var SR = {}, WW = {}, DAYS = {}, CONF = {}, SET = { exam: "", goal: 30 }, FAV = {}, QFAV = {}, MEMO = {}, MOCKS = [];
 function devs() { var a = [P]; Object.keys(OTH).forEach(function (k) { a.push(OTH[k].data); }); return a; }
 function clearTime(id, ds) { var x = 0; ds.forEach(function (d) { var r = d.terms[id]; if ((d.G || 0) > x) x = d.G; if (r && r.x > x) x = r.x; }); return x; }
 function recompute() {
   var ds = devs(), st = null, fv = {}, mm = {}; MS = {}; MM = {}; SR = {}; WW = {}; DAYS = {}; CONF = {}; FAV = {}; QFAV = {}; MEMO = {};
+  ds.forEach(function (d) { if (d.set && (!st || (d.set.t || 0) > (st.t || 0))) st = d.set; });
+  SET = { exam: (st && st.exam) || "", goal: (st && +st.goal) || 30 };
   TERMS.forEach(function (t) {
     var id = t.id, s = 0, m = 0, w = 0, b = null, x = clearTime(id, ds);
     ds.forEach(function (d) {
@@ -228,26 +230,24 @@ function recompute() {
       if (r.lt && (!b || r.lt > b.lt)) b = r;
     });
     if (s) MS[id] = s; if (m) MM[id] = m; if (w) WW[id] = w;
-    if (b) SR[id] = { lv: b.lv || 0, due: b.due || 0 };
+    if (b) SR[id] = { lv: b.lv || 0, due: capDue(id, b.due || 0, b.lt) };
     else if (m) SR[id] = { lv: 0, due: 0 };              // 前の版で間違えた用語：すぐ復習
     else if (s) SR[id] = { lv: 1, due: 0, old: 1 };      // 前の版で正解だけの用語：一度確認
   });
-  QS = {}; QL = {}; QW = {}; var qlt = {};
+  QS = {}; QL = {}; QW = {}; QR = {}; var qlt = {};
   ds.forEach(function (d) {
     var qa = d.qa || {};
-    Object.keys(qa).forEach(function (k) { var r = qa[k]; QS[k] = (QS[k] || 0) + (r.s || 0); QW[k] = (QW[k] || 0) + (r.w || 0); if (r.lt && !(qlt[k] >= r.lt)) { qlt[k] = r.lt; QL[k] = !!r.ok; } });
+    Object.keys(qa).forEach(function (k) { var r = qa[k]; QS[k] = (QS[k] || 0) + (r.s || 0); QW[k] = (QW[k] || 0) + (r.w || 0); if (r.lt && !(qlt[k] >= r.lt)) { qlt[k] = r.lt; QL[k] = !!r.ok; if (r.lv != null) { if (r.lv < 3) QR[k] = { lv: r.lv, due: capDue(k, r.due || 0, r.lt) }; else delete QR[k]; } else if (!r.ok) QR[k] = { lv: 0, due: 0 }; else delete QR[k]; } });
   });
   ds.forEach(function (d) {
     var dy = d.days || {}, cf = d.conf || {};
     Object.keys(dy).forEach(function (k) { var a = DAYS[k] || (DAYS[k] = [0, 0]); a[0] += dy[k][0] || 0; a[1] += dy[k][1] || 0; });
     Object.keys(cf).forEach(function (k) { CONF[k] = (CONF[k] || 0) + cf[k]; });
-    if (d.set && (!st || (d.set.t || 0) > (st.t || 0))) st = d.set;
     [[d.fav, fv], [d.memo, mm]].forEach(function (x) { var src = x[0] || {}; Object.keys(src).forEach(function (k) { if (!x[1][k] || src[k][1] > x[1][k][1]) x[1][k] = src[k]; }); });
   });
   Object.keys(fv).forEach(function (k) { if (!fv[k][0]) return; if (BYID[k]) FAV[k] = 1; else if (qById(k)) QFAV[k] = 1; });
   Object.keys(mm).forEach(function (k) { if (mm[k][0] && BYID[k]) MEMO[k] = mm[k][0]; });
   MOCKS = []; ds.forEach(function (d) { MOCKS = MOCKS.concat(d.mock || []); }); MOCKS.sort(function (a, b) { return b.t - a.t; });
-  SET = { exam: (st && st.exam) || "", goal: (st && +st.goal) || 30 };
 }
 
 /* ---------- 間隔反復 ----------
@@ -256,13 +256,19 @@ function recompute() {
 var DAY = 864e5, IV = [0, 1, 3, 7, 14, 30, 60, 120];
 function sod(t) { var d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); }
 function dkey(t) { var d = new Date(t || now()); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+/* 復習日が試験日より後になるときは、試験の1〜14日前に散らして前倒しする */
+function capDue(id, due, lt) {
+  if (!SET.exam) return due; var ex = new Date(SET.exam + "T00:00:00").getTime(); if (!(ex > now()) || due < ex) return due;
+  var h = 0; for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 14;
+  var t = ex - (1 + h) * DAY; return t > sod(lt || 0) + DAY ? t : due;
+}
 function isDue(id) { var r = SR[id]; return !!r && (r.due || 0) <= now(); }
 function srsSet(id, lv, due) { var r = mine(id); r.lv = lv; r.due = due; r.lt = now(); }
-function srsAns(id, ok) {
+function srsAns(id, ok, weak) {   // weak：○×など、まぐれで当たりやすい形式。初めての正解でも翌日にもう一度出す
   var c = SR[id], t = now();
   if (!ok) { srsSet(id, 0, t); return; }
   if (c && !c.old && c.due > t) return;               // 期日より前に正解しても間隔は変えない
-  var lv = !c || c.old ? 2 : c.lv === 0 ? 1 : Math.min(c.lv + 1, IV.length - 1);
+  var lv = !c || c.old ? (weak ? 1 : 2) : c.lv === 0 ? 1 : Math.min(c.lv + 1, IV.length - 1);
   srsSet(id, lv, sod(t) + IV[lv] * DAY);
 }
 function dueText(id) {
@@ -271,7 +277,28 @@ function dueText(id) {
   var n = Math.round((sod(r.due) - sod(now())) / DAY), d = new Date(r.due);
   return n + "日後（" + (d.getMonth() + 1) + "/" + d.getDate() + "）";
 }
-function dueSort(a, b) { var x = SR[a.id], y = SR[b.id]; return (x.lv ? 1 : 0) - (y.lv ? 1 : 0) || (x.due || 0) - (y.due || 0); }
+function dueSort(a, b) { var x = SR[a.id], y = SR[b.id]; return (x.lv ? 1 : 0) - (y.lv ? 1 : 0) || b.imp - a.imp || (x.due || 0) - (y.due || 0); }
+/* 新しい用語の順番：重要度（◎→○→無印）を先に、同じ重要度の中では模擬試験の章の配分に近くなるように選ぶ */
+function newSort(a) {
+  var c = {}, k = {}; a.forEach(function (t) { var g = t.imp + "/" + t.ch; c[g] = (c[g] || 0) + 1; });
+  a.forEach(function (t) { k[t.id] = Math.pow(Math.random(), c[t.imp + "/" + t.ch] / (MKA[t.ch] || 1)); });
+  return a.slice().sort(function (x, y) { return y.imp - x.imp || k[y.id] - k[x.id]; });
+}
+/* 今日の学習：復習を約6割、新しい用語を約4割。どちらかが足りなければ、もう一方で埋める。
+   復習が目標の2日分を超えてたまったら復習を8割に、4日分を超えたら復習だけにする */
+function daily(n) {
+  var due = shuf(TERMS.filter(function (t) { return isDue(t.id); })).sort(dueSort), nw = newSort(TERMS.filter(function (t) { return !SR[t.id]; }));
+  var a = Math.min(due.length, Math.ceil(n * (due.length > SET.goal * 4 ? 1 : due.length > SET.goal * 2 ? 0.8 : 0.6))), b = Math.min(nw.length, n - a); a = Math.min(due.length, n - b);
+  return { r: due.slice(0, a), n: nw.slice(0, b), due: due.length };
+}
+function dueQ() { return QA.concat(QB).filter(function (q) { return QR[q.id] && QR[q.id].due <= now(); }); }
+/* 試験日までに n 語を覚えるのに必要な、1日あたりの問題数の目安（復習と間違い直しを含む） */
+function pace(list, L) {
+  var cnt = function (x) { return [3, 10, 24, 54, 114].filter(function (g) { return g <= x; }).length; }, avg = 0, i;
+  for (i = 0; i < L; i++) avg += cnt(i) / L;
+  var nw = list.filter(function (t) { return !SR[t.id]; }).length;
+  return Math.ceil((nw * (1.4 + 1.2 * avg) + (list.length - nw) * 1.2 * cnt(L)) / L);
+}
 /* 習熟度（0〜1）：未解答0、段階が上がるほど高い */
 var MLV = [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1, 1];
 function mastery(id) { var r = SR[id]; return !r ? 0 : r.old ? 0.3 : MLV[r.lv] || 0; }
@@ -281,10 +308,10 @@ function addMiss(id) {
   if (!(r.mt > clearTime(id, devs()))) r.m = 0;
   r.m = (r.m || 0) + 1; r.mt = t;
 }
-function rec(id, ok, pick) {
+function rec(id, ok, pick, weak) {
   var r = mine(id); r.s = (r.s || 0) + 1;
   if (!ok) { if (r.w == null) r.w = r.m || 0; r.w++; addMiss(id); }
-  srsAns(id, ok);
+  srsAns(id, ok, weak);
   var dy = P.days || (P.days = {}), a = dy[dkey()] || (dy[dkey()] = [0, 0]); a[0]++; if (ok) a[1]++;
   if (pick) { var cf = P.conf || (P.conf = {}), k = id + ">" + pick; cf[k] = (cf[k] || 0) + 1; }
   touch();
@@ -298,6 +325,10 @@ document.addEventListener("click", function (e) {
   var id = b.dataset.fav, on = !isFav(id); setFav(id, on);
   document.querySelectorAll('[data-fav="' + id + '"]').forEach(function (x) { x.outerHTML = favBtn(id); });
   toast(on ? "お気に入りに入れました" : "お気に入りから外しました");
+});
+document.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-rvt]"); if (!b) return;
+  b.dataset.rvt.split(",").forEach(function (id) { srsSet(id, 0, now()); }); touch(); b.disabled = true; b.textContent = "今日の復習に入れました";
 });
 function clearMiss(id) { var r = mine(id); r.x = now(); r.m = 0; srsSet(id, 5, sod(now()) + IV[5] * DAY); touch(); }
 function clearAllMiss() { P.G = now(); Object.keys(P.terms).forEach(function (k) { P.terms[k].m = 0; }); touch(); }
@@ -499,7 +530,7 @@ function home() {
   $("no").textContent = "ホーム（全" + TERMS.length + "語）"; $("sc").textContent = "";
   var f = F[tab], nd = TERMS.filter(function (q) { return isDue(q.id); }).length;
   var h = dash(nd);
-  h += '<h2>一問一答・音声</h2><div class="tabs"><button class="tab' + (tab === "n" ? " on" : "") + '" data-t="n">通常モード</button><button class="tab' + (tab === "r" ? " on" : "") + '" data-t="r">復習（' + nd + '）</button><button class="tab' + (tab === "f" ? " on" : "") + '" data-t="f">お気に入り（' + Object.keys(FAV).length + '）</button><button class="tab' + (tab === "v" ? " on" : "") + '" data-t="v">音声</button></div>';
+  h += '<details id="cond"' + (LS.get("cond", false) ? " open" : "") + '><summary>条件を選んで解く・音声で聞く</summary><div class="tabs"><button class="tab' + (tab === "n" ? " on" : "") + '" data-t="n">通常モード</button><button class="tab' + (tab === "r" ? " on" : "") + '" data-t="r">復習（' + nd + '）</button><button class="tab' + (tab === "f" ? " on" : "") + '" data-t="f">お気に入り（' + Object.keys(FAV).length + '）</button><button class="tab' + (tab === "v" ? " on" : "") + '" data-t="v">音声</button></div>';
   h += '<h2>章</h2>';
   Object.keys(CH).forEach(function (k) {
     var a = TERMS.filter(function (q) { return String(q.ch) === k; }), s = a.filter(function (q) { return MS[q.id]; }).length, m = a.filter(function (q) { return isDue(q.id); }).length;
@@ -507,7 +538,7 @@ function home() {
   });
   h += '<button class="btn alt" id="all">章をすべて選ぶ／外す</button>';
   h += '<h2>重要度</h2><div class="chips">';
-  [2, 1, 0].forEach(function (v) { h += '<label><input type="checkbox" data-i="' + v + '"' + (f.imp[v] ? " checked" : "") + '>' + IMPS[v] + ' <span class="src">' + TERMS.filter(function (q) { return q.imp === v; }).length + '語</span></label>'; });
+  [2, 1, 0].forEach(function (v) { h += '<label><input type="checkbox" data-i="' + v + '"' + (f.imp[v] ? " checked" : "") + '>' + IMPL[v] + ' <span class="src">' + TERMS.filter(function (q) { return q.imp === v; }).length + '語</span></label>'; });
   h += '</div>';
   if (tab === "v") {
     h += '<h2>聞く範囲</h2><p class="row"><select id="range"><option value="all">すべて</option><option value="unseen">まだ解答していない用語</option><option value="miss">今日の復習（間隔反復）</option><option value="fav">お気に入り</option></select></p>';
@@ -523,11 +554,11 @@ function home() {
     h += '<p class="note" id="qfnote"></p>';
     h += '<p class="row">1回の問題数 <select id="size"><option value="5">5問</option><option value="10">10問</option><option value="20">20問</option></select></p>';
     h += '<p class="count" id="cnt"></p><button class="btn" id="go">始める</button>';
-    h += '<p class="note">' + (tab === "n" ? '「まだ解答していない問題だけ」を外したときも、解いた回数が少ない用語から優先して出題します。' : tab === "f" ? 'お気に入りに入れた用語を出します（復習の日が来たもの、解いた回数が少ないものを優先）。お気に入りは、解答後の画面か用語辞典の「☆」で入れられます。' : '復習の日が来た用語を出します（間隔反復）。正解すると次は3日後、7日後、14日後…と間隔が広がります。間違えた用語は、その回の最後にもう一度出し、翌日以降も早めに戻ってきます。') + '</p>';
+    h += '<p class="note">' + (tab === "n" ? '「まだ解答していない問題だけ」を外したときも、解いた回数が少ない用語から優先して出題します。新しい用語は、◎→○→無印の順に出ます。復習も混ぜるには、ホームの「今日の問題」を使います。' : tab === "f" ? 'お気に入りに入れた用語を出します（復習の日が来たもの、解いた回数が少ないものを優先）。お気に入りは、解答後の画面か用語辞典の「☆」で入れられます。' : '復習の日が来た用語を出します（間隔反復）。正解すると次は3日後、7日後、14日後…と間隔が広がります。間違えた用語は、その回の最後にもう一度出し、翌日以降も早めに戻ってきます。') + '</p>';
   }
-  h += '<p class="note">' + (EMB ? '記録はこのブラウザに保存されます。オンライン版と合わせるには「設定」の書き出し・読み込みを使います。' : '記録は自動でGitHubに保存され、ほかの端末と同期します。') + '</p>';
+  h += '</details><p class="note">' + (EMB ? '記録はこのブラウザに保存されます。オンライン版と合わせるには「設定」の書き出し・読み込みを使います。' : '記録は自動でGitHubに保存され、ほかの端末と同期します。') + '</p>';
   $("box").innerHTML = h;
-  dashWire();
+  dashWire(); $("cond").ontoggle = function () { LS.set("cond", this.open); };
   $("box").querySelectorAll(".tab").forEach(function (b) { b.onclick = function () { tab = b.dataset.t; home(); }; });
   var cbs = $("box").querySelectorAll("input[data-k]");
   cbs.forEach(function (c) { c.onchange = function () { f.ch[c.dataset.k] = c.checked; saveF(); cnt(); }; });
@@ -564,15 +595,24 @@ function secStat(sec) {
 }
 var STEPS = ["未着手", "学習中", "定着しはじめ", "ほぼ定着", "定着"];
 function secName(sec) { return META.sections[sec] || ""; }
+function paceNote() {
+  var L = daysLeft(), un = L == null, sum = function (v) { return TERMS.filter(function (t) { return t.imp === v; }); }, seen = function (a) { return a.filter(function (t) { return SR[t.id]; }).length; }, a = sum(2), b = a.concat(sum(1));
+  if (un) L = 90; if (L < 1) return '';
+  return '<p class="note">解いた用語：◎ 最重要 <b>' + seen(a) + ' / ' + a.length + '語</b>・○ 重要 <b>' + seen(sum(1)) + ' / ' + sum(1).length + '語</b><br>' + (un ? '試験日が90日後だとすると' : '試験日まで' + L + '日') + '、必要な1日の目安（復習込み）は、◎だけなら約' + pace(a, L) + '問、◎と○で約' + pace(b, L) + '問、全' + TERMS.length + '語で約' + pace(TERMS, L) + '問です。</p>';
+}
 function dash(nd) {
-  var td = DAYS[dkey()] || [0, 0], goal = SET.goal, left = daysLeft(), seen = Object.keys(MS).length;
+  var td = DAYS[dkey()] || [0, 0], goal = SET.goal, left = daysLeft(), D = daily(+size), dq = dueQ(), qa = dq.filter(function (q) { return !isB(q); }).length, ss = getSess(), n = D.r.length + D.n.length;
   var h = '<div class="tiles">';
-  h += '<div class="tile"><span class="tl1">試験まで</span><span class="tv">' + (left == null ? '未定' : left > 0 ? left + '<small>日</small>' : left === 0 ? '今日' : '終了') + '</span><span class="tl2">' + (left == null ? '日付を決めたら設定' : esc(SET.exam.replace(/-/g, "/"))) + '</span></div>';
+  h += '<button class="tile" id="texam"><span class="tl1">試験まで</span><span class="tv">' + (left == null ? '未定' : left > 0 ? left + '<small>日</small>' : left === 0 ? '今日' : '終了') + '</span><span class="tl2">' + (left == null ? '日付を決めたら設定' : esc(SET.exam.replace(/-/g, "/"))) + '</span></button>';
   h += '<div class="tile"><span class="tl1">今日の回答</span><span class="tv">' + td[0] + '<small> / ' + goal + '問</small></span><span class="bar" role="img" aria-label="目標の' + Math.min(100, Math.round(td[0] / goal * 100)) + '%"><i style="width:' + Math.min(100, td[0] / goal * 100) + '%"></i></span><span class="tl2">' + (td[0] >= goal ? '目標達成' : 'あと' + (goal - td[0]) + '問') + '</span></div>';
-  h += '<div class="tile"><span class="tl1">今日の復習</span><span class="tv">' + nd + '<small>語</small></span><span class="tl2">' + (nd ? '期日が来た用語' : 'いまはありません') + '</span></div>';
+  h += '<button class="tile" id="tdue"' + (nd ? '' : ' disabled') + '><span class="tl1">今日の復習</span><span class="tv">' + nd + '<small>語</small></span><span class="tl2">' + (nd ? 'タップで復習だけ' : 'いまはありません') + '</span></button>';
   h += '</div>';
-  if (left > 0 && seen < TERMS.length) h += '<p class="note">試験日までに全' + TERMS.length + '語を1回ずつ解くには、まだ解いていない用語を1日あたり約' + Math.ceil((TERMS.length - seen) / left) + '語のペースで進めます（解答済み ' + seen + '語）。</p>';
-  h += '<div class="dbtns"><button class="btn" id="todict">用語辞典</button><button class="btn" id="torec">学習記録</button>' + (QA.length ? '<button class="btn" id="toka">科目A演習（' + QA.length + '問）</button>' : '') + (QB.length ? '<button class="btn" id="tokb">科目B演習（' + QB.length + '問）</button>' : '') + (mockReady() ? '<button class="btn" id="tomock">' + mockHome() + '</button>' : '') + '<button class="btn alt" id="toset">試験日・目標</button></div>';
+  if (ss) h += '<button class="btn wide big alt" id="tores">続きから（' + (ss.i + 1) + ' / ' + ss.ids.length + '問目）</button>';
+  if (n) h += '<button class="btn wide big" id="today">今日の' + n + '問を始める<small>' + [D.r.length ? '復習 ' + D.r.length : '', D.n.length ? '新しい用語 ' + D.n.length : ''].filter(Boolean).join("・") + '</small></button>';
+  if (dq.length) h += '<button class="btn wide big alt" id="todq">まちがえた問題の復習<small>' + [qa ? '科目A ' + qa + '問' : '', dq.length - qa ? '科目B ' + (dq.length - qa) + '問' : ''].filter(Boolean).join("・") + '</small></button>';
+  if (MK && mockReady() && mockOk(MK)) h += '<button class="btn wide big alt" id="tomk">' + mockHome() + '</button>';
+  h += paceNote();
+  h += '<div class="nav"><button class="btn alt" id="todict">用語辞典</button><button class="btn alt" id="torec">学習記録</button>' + (QA.length ? '<button class="btn alt" id="toka">科目A演習（' + QA.length + '問）</button>' : '') + (QB.length ? '<button class="btn alt" id="tokb">科目B演習（' + QB.length + '問）</button>' : '') + (mockReady() ? '<button class="btn alt" id="tomock">' + (MK && mockOk(MK) ? '模擬試験' : mockHome()) + '</button>' : '') + '<button class="btn alt" id="toset">試験日・目標</button></div>';
   h += '<div id="goalf" hidden class="box"><label class="f" for="exd">試験日（未定なら空のまま）</label><input type="date" id="exd" value="' + esc(SET.exam) + '"> <button class="btn alt" id="exclr" type="button">未定にする</button>';
   h += '<label class="f" for="gl">1日の目標（回答数）</label><select id="gl">' + [10, 20, 30, 50, 80, 100].map(function (v) { return '<option value="' + v + '"' + (v === goal ? ' selected' : '') + '>' + v + '問</option>'; }).join("") + '</select><br><button class="btn" id="gsave">保存</button><p class="note">ほかの端末にも同期されます。</p></div>';
   h += '<h2>習熟度マップ（9章・' + META.sections.length + '節）</h2><div class="map" role="group" aria-label="節ごとの習熟度">';
@@ -586,7 +626,7 @@ function dash(nd) {
     h += '</span></div>';
   });
   h += '</div><div class="legend">' + STEPS.map(function (n, i) { return '<span><i class="mc s' + i + '"></i>' + n + '</span>'; }).join("") + '</div>';
-  h += '<div id="msel"></div><p class="note">マスをタップすると、その節の状況とその節だけの出題ボタンが出ます。色は、正解を重ねて復習の間隔が広がるほど濃くなります。</p>';
+  h += '<div id="msel"></div><p class="note">数字は節の番号です。マスをタップすると、節の名前と状況、その節だけの出題ボタンが出ます。色は、正解を重ねて復習の間隔が広がるほど濃くなります。</p>';
   return h;
 }
 function mapSel(sec) {
@@ -594,13 +634,15 @@ function mapSel(sec) {
   $("box").querySelectorAll(".mc[data-sec]").forEach(function (b) { b.classList.toggle("sel", +b.dataset.sec === sec); });
   var st = secStat(sec);
   var h = '<div class="box"><p><b>' + esc(secName(sec)) + '</b>（' + esc(CH[st.terms[0].ch]) + '）</p><p>' + STEPS[st.step] + '・全' + st.n + '語／解答済 ' + st.seen + '語／定着 ' + st.good + '語／今日の復習 ' + st.due + '語</p>';
-  h += '<button class="btn" id="secgo">この節を' + size + '問解く</button><button class="btn alt" id="secx">閉じる</button></div>';
+  h += '<button class="btn" id="secgo">この節を' + Math.min(+size, st.n) + '問解く</button><button class="btn alt" id="secx">閉じる</button></div>';
   $("msel").innerHTML = h;
   $("secgo").onclick = function () { start("s", st.terms); };
   $("secx").onclick = function () { MAPSEL = null; $("msel").innerHTML = ""; $("box").querySelectorAll(".mc.sel").forEach(function (b) { b.classList.remove("sel"); }); };
 }
 function dashWire() {
   $("todict").onclick = dict; $("torec").onclick = records; if ($("toka")) $("toka").onclick = kamokuA; if ($("tokb")) $("tokb").onclick = kamokuB; if ($("tomock")) $("tomock").onclick = mockMenu;
+  if ($("today")) $("today").onclick = function () { start("d"); }; $("tdue").onclick = function () { start("r"); }; if ($("tores")) $("tores").onclick = resume; if ($("todq")) $("todq").onclick = reviewQ; if ($("tomk")) $("tomk").onclick = mockMenu;
+  $("texam").onclick = function () { $("goalf").hidden = false; $("exd").focus(); };
   $("toset").onclick = function () { $("goalf").hidden = !$("goalf").hidden; };
   $("exclr").onclick = function () { $("exd").value = ""; };
   $("gsave").onclick = function () { P.set = { exam: $("exd").value || "", goal: +$("gl").value, t: now() }; touch(); home(); toast("保存しました"); };
@@ -618,8 +660,8 @@ var base, retried, custom, cur;
 function prio(a, b) { var x = isDue(a.id) ? 0 : !MS[a.id] ? 1 : 2, y = isDue(b.id) ? 0 : !MS[b.id] ? 1 : 2; return x - y || (MS[a.id] || 0) - (MS[b.id] || 0); }
 function start(t, sec) {
   mode = sec ? "s" : t; custom = sec || null;
-  var p = shuf(sec || pool(t));
-  if (t === "r") p.sort(dueSort); else if (sec || t === "f") p.sort(prio); else p.sort(function (a, b) { return (MS[a.id] || 0) - (MS[b.id] || 0); });
+  var p = t === "d" ? [] : shuf(sec || pool(t));
+  if (t === "r") p.sort(dueSort); else if (sec || t === "f") p.sort(prio); else if (t === "d") { var dd = daily(+size); p = dd.r.concat(dd.n); } else { p = newSort(p); p.sort(function (a, b) { return (MS[a.id] || 0) - (MS[b.id] || 0); }); }
   if (!p.length) return;
   list = shuf(p.slice(0, +size)); base = list.length; retried = {}; idx = 0; right = 0; wrong = []; show();
 }
@@ -648,10 +690,17 @@ function makeQ(q) {
   }
   return c;
 }
+/* 途中の出題を端末に残し、ホームの「続きから」で再開できるようにする（その日のうちだけ） */
+function saveSess(i) { LS.set("sess", { day: dkey(), mode: mode, ids: list.map(function (q) { return q.id; }), i: i, base: base, right: right, wrong: wrong.map(function (q) { return q.id; }), re: retried, cu: custom ? custom.map(function (q) { return q.id; }) : null }); }
+function getSess() { var s = LS.get("sess", null); return s && s.day === dkey() && s.i < s.ids.length && s.ids.every(function (k) { return BYID[k]; }) ? s : null; }
+function resume() {
+  var s = getSess(), T = function (a) { return a.map(function (k) { return BYID[k]; }).filter(Boolean); }; if (!s) return;
+  mode = s.mode; list = T(s.ids); idx = s.i; base = s.base; right = s.right; wrong = T(s.wrong); retried = s.re; custom = s.cu ? T(s.cu) : null; show();
+}
 function show() {
-  view = "quiz";
+  view = "quiz"; saveSess(idx);
   var q = list[idx], again = idx >= base, c = cur = makeQ(q); done = false;
-  $("no").textContent = (mode === "r" ? "復習 " : mode === "s" ? "節 " : mode === "f" ? "お気に入り " : "") + "問 " + (idx + 1) + " / " + list.length; $("sc").textContent = "正解 " + right + " / " + base;
+  $("no").textContent = (mode === "d" ? "今日の学習 " : mode === "r" ? "復習 " : mode === "s" ? "節 " : mode === "f" ? "お気に入り " : "") + "問 " + (idx + 1) + " / " + list.length; $("sc").textContent = "正解 " + right + " / " + base;
   var h = '<p class="ch"><span class="fmt">' + QFN[c.f] + '</span>' + place(q) + (MM[q.id] ? "（これまでの間違い " + MM[q.id] + "回）" : "") + '</p>';
   if (again) h += '<p class="again">さっき間違えた用語です。もう一度</p>';
   if (c.f === "def") h += '<p class="q">次の説明に当てはまる用語は？<br>' + esc(q.cloze || q.mean) + '</p>';
@@ -671,43 +720,47 @@ function answer(c, i) {
   var q = c.q, ok, pick = null, again = idx >= base, good;
   if (c.f === "tf") { ok = i >= 0 && (i === 0) === c.truth; if (!ok && i === 0 && c.d) pick = c.d.id; good = c.truth ? 0 : 1; }
   else { ok = i >= 0 && c.opts[i] === q; if (!ok && i >= 0) pick = c.opts[i].id; good = c.opts.indexOf(q); }
-  rec(q.id, ok, pick);
+  rec(q.id, ok, pick, c.f === "tf");
   if (!again) { if (ok) right++; else wrong.push(q); }
   if (!ok && !retried[q.id]) { retried[q.id] = 1; list.push(q); }
+  saveSess(idx + 1);
   $("sc").textContent = "正解 " + right + " / " + base;
   $("box").querySelectorAll(".opt").forEach(function (b, k) { b.disabled = true; if (k === good) b.classList.add("ok"); else if (k === i) b.classList.add("ng"); });
   var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　' + (c.f === "tf" ? (c.truth ? 'この説明は正しい（○）' : 'この説明は誤り（×）') : '答え：' + esc(q.term)) + '</p>';
   h += '<p class="nextdue">次の復習：' + (!ok && retried[q.id] && !again ? 'この回の最後にもう一度出します' : esc(dueText(q.id))) + '</p>';
-  h += '<div class="abtns"><button class="btn alt" data-dict="' + q.id + '">' + esc(q.term) + ' を辞典で見る</button>' + favBtn(q.id) + '</div>';
+  h += '<div class="abtns"><button class="btn alt" data-dict="' + q.id + '">' + esc(q.term) + ' を辞典で見る</button>' + favBtn(q.id) + (ok && SR[q.id] && SR[q.id].lv >= 2 ? '<button class="btn alt" id="unsure">自信なし（明日もう一度）</button>' : '') + '</div>';
   if (c.f === "tf" && c.d) h += '<p class="tfinfo">問題の説明は「' + tlink(c.d) + '」のものです。</p>';
   if (c.f === "cloze" && c.cz.from) h += '<p class="tfinfo">問題文は「' + tlink(BYID[c.cz.from]) + '」の解説から取りました。</p>';
-  h += '<div class="box"><p><b>' + esc(q.term) + '</b></p><p><b>キーワード：</b>' + esc(q.key) + '</p><p><b>意味：</b>' + esc(q.mean) + '</p><p><b>分類：</b>' + place(q) + '</p><p><b>重要度：</b>' + (q.imp ? star(q) : '無印') + '</p><p><b>出典：</b>' + esc(bookLong(q.book)) + '</p></div>';
+  h += '<div class="box"><p><b>' + esc(q.term) + '</b></p><p><b>キーワード：</b>' + esc(q.key) + '</p><p><b>意味：</b>' + esc(q.mean) + '</p><p><b>分類：</b>' + place(q) + '</p><p><b>重要度：</b>' + IMPL[q.imp] + '</p><p><b>出典：</b>' + esc(bookLong(q.book)) + '</p></div>';
   if (MEMO[q.id]) h += '<h2>自分のメモ</h2><div class="box memo"><p>' + esc(MEMO[q.id]).replace(/\n/g, "<br>") + '</p></div>';
   var others = c.f === "tf" ? (c.d ? [c.d] : []) : c.opts.filter(function (o) { return o !== q; });
   if (others.length) {
-    h += '<h2>' + (c.f === "tf" ? '問題の説明の用語' : 'ほかの選択肢との違い') + '</h2><div class="box"><dl>';
+    h += '<details' + (ok ? '' : ' open') + '><summary>' + (c.f === "tf" ? '問題の説明の用語' : 'ほかの選択肢との違い') + '</summary><div class="box"><dl>';
     others.forEach(function (o) { h += '<dt>' + star(o) + tlink(o) + '</dt><dd><b>' + esc(o.key) + '</b>。' + esc(o.mean) + '<br><span class="src">出典：' + SRCS[o.book] + '</span></dd>'; });
-    h += '</dl></div>';
+    h += '</dl></div></details>';
   }
   var a = abbrs([q].concat(others).map(function (o) { return o.term + " " + o.key + " " + o.mean; }).join(" "));
-  if (a.length) { h += '<h2>略語の正式な書き方</h2><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div>'; }
+  if (a.length) { h += '<details' + (ok ? '' : ' open') + '><summary>略語の正式な書き方</summary><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div></details>'; }
   h += askBtn(termAskText(q));
   h += '<button class="btn" id="next">' + (idx + 1 < list.length ? "次の問題" : "結果を見る") + '</button>';
   if (ok && MM[q.id]) h += '<button class="btn alt" id="drop">覚えたので復習を30日後まで延ばす</button>';
   $("fb").innerHTML = h;
+  seeRes(); if ($("unsure")) $("unsure").onclick = function () { srsSet(q.id, 1, sod(now()) + DAY); touch(); this.disabled = true; this.textContent = "明日もう一度出します"; $("box").querySelector(".nextdue").textContent = "次の復習：" + dueText(q.id); };
   $("next").onclick = function () { idx++; idx < list.length ? show() : result(); };
   if ($("drop")) $("drop").onclick = function () { clearMiss(q.id); this.disabled = true; this.textContent = "30日後にしました"; var n = $("box").querySelector(".nextdue"); if (n) n.textContent = "次の復習：" + dueText(q.id); };
 }
+/* 解答後、正誤が画面の外なら見える位置まで動かす */
+function seeRes() { var e = $("box").querySelector(".res"); if (!e) return; var t = e.getBoundingClientRect(); if (t.bottom > innerHeight - 90) window.scrollBy({ top: t.top - innerHeight * 0.45, behavior: "smooth" }); }
 function result() {
-  view = "result";
+  view = "result"; LS.set("sess", null);
   $("no").textContent = "結果"; $("sc").textContent = "";
   var td = DAYS[dkey()] || [0, 0];
   var h = '<p class="score">' + right + ' / ' + base + '</p><p>正答率 ' + Math.round(right / base * 100) + '%（1回目の解答で数えています）</p>';
   h += '<p class="note">今日の回答 ' + td[0] + ' / 目標 ' + SET.goal + '問' + (td[0] >= SET.goal ? '（目標達成）' : '') + '</p>';
   if (wrong.length) { h += '<h2>今回間違えた用語</h2><dl>'; wrong.forEach(function (q) { h += '<dt>' + star(q) + tlink(q) + '</dt><dd>' + esc(q.key) + '<br><span class="src">次の復習：' + esc(dueText(q.id)) + '</span></dd>'; }); h += '</dl>'; }
-  h += '<button class="btn" id="again">同じ条件で続ける</button><button class="btn alt" id="home">ホームへ</button>';
+  h += '<button class="btn" id="again">' + (mode === "d" ? "もう" + size + "問続ける" : "同じ条件で続ける") + '</button><button class="btn alt" id="home">ホームへ</button>';
   $("box").innerHTML = h;
-  $("again").onclick = function () { if (mode === "s") start("s", custom); else pool(mode).length ? start(mode) : home(); }; $("home").onclick = home;
+  $("again").onclick = function () { if (mode === "s") start("s", custom); else if (mode === "d") start("d"); else pool(mode).length ? start(mode) : home(); }; $("home").onclick = home;
   scrollTo(0, 0);
 }
 document.addEventListener("keydown", function (e) {
@@ -716,6 +769,7 @@ document.addEventListener("keydown", function (e) {
   if (VP && $("vp")) { if (e.key === " ") { e.preventDefault(); $("vp").click(); } else if (e.key === "ArrowRight") $("vnext").click(); else if (e.key === "ArrowLeft" && !$("vprev").disabled) $("vprev").click(); return; }
   if (view === "mock" && e.key === "ArrowRight" && $("mnext")) { if (MK.i + 1 < mockIds(MK).length) $("mnext").click(); return; }
   if (view === "mock" && e.key === "ArrowLeft" && $("mprev")) { $("mprev").click(); return; }
+  if ((e.key === "Enter" || e.key === "ArrowRight") && $("next")) { var ac = document.activeElement; if (e.key === "Enter" && ac && /^(A|BUTTON|SUMMARY)$/.test(ac.tagName) && !ac.disabled) return; e.preventDefault(); $("next").click(); return; }
   if (["quiz", "kaq", "kbq", "mock"].indexOf(view) < 0) return;
   var b = $("box").querySelectorAll(".opt")[+e.key - 1];
   if (b && !b.disabled) b.click();
@@ -763,7 +817,7 @@ function records() {
   var h = '<div class="tiles"><div class="tile"><span class="tl1">解答済みの用語</span><span class="tv">' + seen + '<small> / ' + TERMS.length + '</small></span></div>';
   h += '<div class="tile"><span class="tl1">定着した用語</span><span class="tv">' + good + '<small>語</small></span><span class="tl2">復習の間隔が14日以上</span></div>';
   h += '<div class="tile"><span class="tl1">記録した回答</span><span class="tv">' + tot + '<small>問</small></span><span class="tl2">' + (tot ? '正答率 ' + Math.round(okt / tot * 100) + '%' : '') + '</span></div></div>';
-  h += '<p class="note">日ごとの記録は、この版（1.2）から数え始めています。それより前の解答は、用語ごとの回数にだけ入っています。</p>';
+  h += '<p class="note">旧版から引き継いだ解答は、用語ごとの回数にだけ入っています。</p>';
   h += '<h2>日ごとの回答数（直近30日・学習した日 ' + act + '日）</h2>' + chartSVG(D, "bar", CW) + '<p class="cap" id="cap1">棒をタップすると、その日の数字が出ます。</p>';
   h += '<h2>日ごとの正答率（直近30日）</h2>' + chartSVG(D, "line", CW) + '<p class="cap" id="cap2">点をタップすると、その日の数字が出ます。</p>';
   h += '<details><summary>表で見る</summary><table class="dev"><tr><td>日付</td><td>回答</td><td>正解</td><td>正答率</td></tr>' + D.filter(function (d) { return d.n; }).reverse().map(function (d) { return '<tr><td>' + d.md + '</td><td>' + d.n + '</td><td>' + d.ok + '</td><td>' + Math.round(d.ok / d.n * 100) + '%</td></tr>'; }).join("") + '</table></details>';
@@ -780,7 +834,7 @@ function records() {
   var C = {}; Object.keys(CONF).forEach(function (k) { var ab = k.split(">"); if (!BYID[ab[0]] || !BYID[ab[1]]) return; var key = ab.slice().sort().join("|"); C[key] = (C[key] || 0) + CONF[k]; });
   var CK = Object.keys(C).sort(function (a, b) { return C[b] - C[a]; }).slice(0, 10);
   h += '<h2>取り違えやすい組み合わせ</h2>';
-  h += CK.length ? '<dl>' + CK.map(function (k) { var ab = k.split("|"); return '<dt>' + tlink(BYID[ab[0]]) + ' と ' + tlink(BYID[ab[1]]) + '</dt><dd>' + C[k] + '回 取り違え</dd>'; }).join("") + '</dl>' : '<p class="note">4択で別の用語を選んだときに記録します（この版から）。</p>';
+  h += CK.length ? '<dl>' + CK.map(function (k) { var ab = k.split("|"); return '<dt>' + tlink(BYID[ab[0]]) + ' と ' + tlink(BYID[ab[1]]) + '</dt><dd>' + C[k] + '回 取り違え</dd>'; }).join("") + '</dl>' : '<p class="note">4択で別の用語を選んだときに記録します。</p>';
   var WK = Object.keys(WW).sort(function (a, b) { return WW[b] - WW[a]; }).slice(0, 10);
   if (QA.length) {
     h += '<h2>科目A演習（章ごと）</h2><table class="dev"><tr><td>章</td><td>解いた問題</td><td>前回正解</td></tr>';
@@ -867,9 +921,18 @@ function kaShow() {
   $("idk").onclick = function () { kaAnswer(q, ord, -1); }; $("quit").onclick = RETS.length ? retBack : kamokuA;
   scrollTo(0, 0);
 }
-function qRec(id, ok) {   // 科目A・科目Bの解答を記録する（このあと touch() を呼ぶ）
-  var r = (P.qa || (P.qa = {}))[id] || (P.qa[id] = {}); r.s = (r.s || 0) + 1; if (!ok) r.w = (r.w || 0) + 1; r.ok = ok ? 1 : 0; r.lt = now();
+var QV = [1, 7, 21];
+function qRec(id, ok) {   // 科目A・科目Bの解答を記録する（このあと touch() を呼ぶ）。間違えた問題は翌日→7日後→21日後に出し、3回続けて正解したら復習から外す
+  var r = (P.qa || (P.qa = {}))[id] || (P.qa[id] = {}), c = QR[id], t = now(); r.s = (r.s || 0) + 1; if (!ok) r.w = (r.w || 0) + 1; r.ok = ok ? 1 : 0; r.lt = t;
+  if (!ok) { r.lv = 0; r.due = sod(t) + DAY; }
+  else if (c && c.due <= t) { r.lv = c.lv + 1; r.due = r.lv < 3 ? sod(t) + QV[r.lv] * DAY : 0; }
+  else if (c) { r.lv = c.lv; r.due = c.due; } else { r.lv = 3; r.due = 0; }
   var dy = P.days || (P.days = {}), a = dy[dkey()] || (dy[dkey()] = [0, 0]); a[0]++; if (ok) a[1]++;
+}
+function qDue(id) { var r = QR[id]; return r ? '<p class="nextdue">次の復習：' + (r.due <= now() ? '今日' : Math.round((sod(r.due) - sod(now())) / DAY) + '日後') + '（3回続けて正解すると、復習から外れます）</p>' : ''; }
+function reviewQ() {   // 復習の期日が来た科目A・Bの問題。科目Aを先に、続けて科目B
+  var d = shuf(dueQ()), a = d.filter(function (q) { return !isB(q); }), b = d.filter(isB);
+  if (a.length) { kaStart(a); } else if (b.length) kbStart(b);
 }
 function markOpts(good, i) { $("box").querySelectorAll(".opt").forEach(function (b, k) { b.disabled = true; if (k === good) b.classList.add("ok"); else if (k === i) b.classList.add("ng"); }); }
 function kaExplain(q, ord, i) {
@@ -883,7 +946,7 @@ function qTail(q, ask) {   // ポイント・関係する用語・質問文の�
   var h = "";
   if (q.p) h += '<h2>ポイント</h2><div class="box exam"><p>' + linkify(q.p, null, {}) + '</p></div>';
   var rel = (q.t || []).filter(function (id) { return BYID[id]; });
-  if (rel.length) h += '<h2>関係する用語</h2><p class="sib">' + rel.map(function (id) { return star(BYID[id]) + tlink(BYID[id]); }).join("　") + '</p>';
+  if (rel.length) h += '<h2>関係する用語</h2><p class="sib">' + rel.map(function (id) { return star(BYID[id]) + tlink(BYID[id]); }).join("　") + '</p><button class="btn alt" data-rvt="' + rel.join(",") + '">関係する用語を今日の復習に入れる</button>';
   return h + favBtn(q.id) + askBtn(ask);
 }
 function kaAnswer(q, ord, i) {
@@ -893,17 +956,19 @@ function kaAnswer(q, ord, i) {
   if (ok) KR++; else KW.push(q);
   $("sc").textContent = "正解 " + KR;
   markOpts(good, i);
-  var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　正解は ' + KANA[good] + '</p>' + kaExplain(q, ord, i);
+  var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　正解は ' + KANA[good] + '</p>' + qDue(q.id) + kaExplain(q, ord, i);
   h += '<button class="btn" id="next">' + (KI + 1 < KL.length ? "次の問題" : RETS.length ? "用語の解説に戻る" : "結果を見る") + '</button>';
   $("fb").innerHTML = h; wireAsk();
-  $("next").onclick = function () { KI++; KI < KL.length ? kaShow() : kaResult(); };
+  seeRes(); $("next").onclick = function () { KI++; KI < KL.length ? kaShow() : kaResult(); };
 }
+function rvMore() { var n = dueQ().length; return n ? '<button class="btn" data-rvq>まちがえた問題の復習を続ける（残り' + n + '問）</button>' : ""; }
+document.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("[data-rvq]")) reviewQ(); });
 function kaResult() {
   if (RETS.length) { retBack(); return; }
   view = "kares"; $("no").textContent = "科目A 結果"; $("sc").textContent = "";
   var h = '<p class="score">' + KR + ' / ' + KL.length + '</p><p>正答率 ' + Math.round(KR / KL.length * 100) + '%</p>';
   if (KW.length) { h += '<h2>まちがえた問題</h2><dl>'; KW.forEach(function (q) { h += '<dt>' + esc(secName(q.sec)) + '</dt><dd>' + esc(q.q.length > 70 ? q.q.slice(0, 70) + "…" : q.q) + '</dd>'; }); h += '</dl>'; }
-  h += '<button class="btn" id="kagain">続けて解く</button><button class="btn alt" id="kmenu">科目Aのメニューへ</button><button class="btn alt" id="home">ホームへ</button>';
+  h += rvMore() + '<button class="btn" id="kagain">続けて解く</button><button class="btn alt" id="kmenu">科目Aのメニューへ</button><button class="btn alt" id="home">ホームへ</button>';
   $("box").innerHTML = h;
   $("kagain").onclick = function () { KP || kaPool().length ? kaStart(KP) : kamokuA(); }; $("kmenu").onclick = kamokuA; $("home").onclick = home;
   scrollTo(0, 0);
@@ -988,15 +1053,15 @@ function kbAnswer(q, i) {
   if (ok) BR++; else BW.push(q);
   $("sc").textContent = "正解 " + BR;
   markOpts(q.a, i);
-  $("fb").innerHTML = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　正解は ' + KANA[q.a] + '</p>' + kbExplain(q, i) + '<button class="btn" id="next">' + (BI + 1 < BL.length ? "次の問題" : RETS.length ? "用語の解説に戻る" : "結果を見る") + '</button>';
-  $("next").onclick = function () { BI++; BI < BL.length ? kbShow() : kbResult(); };
+  $("fb").innerHTML = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　正解は ' + KANA[q.a] + '</p>' + qDue(q.id) + kbExplain(q, i) + '<button class="btn" id="next">' + (BI + 1 < BL.length ? "次の問題" : RETS.length ? "用語の解説に戻る" : "結果を見る") + '</button>';
+  seeRes(); $("next").onclick = function () { BI++; BI < BL.length ? kbShow() : kbResult(); };
 }
 function kbResult() {
   if (RETS.length) { retBack(); return; }
   view = "kbres"; $("no").textContent = "科目B 結果"; $("sc").textContent = "";
   var h = '<p class="score">' + BR + ' / ' + BL.length + '</p><p>正答率 ' + Math.round(BR / BL.length * 100) + '%</p>';
   if (BW.length) h += '<h2>まちがえた問題</h2><dl>' + BW.map(function (q) { return '<dt>' + esc(q.ti) + '</dt><dd>' + esc(q.th) + '</dd>'; }).join("") + '</dl>';
-  h += '<button class="btn" id="bagain">続けて解く</button><button class="btn alt" id="bmenu">科目Bのメニューへ</button><button class="btn alt" id="home">ホームへ</button>';
+  h += rvMore() + '<button class="btn" id="bagain">続けて解く</button><button class="btn alt" id="bmenu">科目Bのメニューへ</button><button class="btn alt" id="home">ホームへ</button>';
   $("box").innerHTML = h;
   $("bagain").onclick = function () { BP || kbPool().length ? kbStart(BP) : kamokuB(); }; $("bmenu").onclick = kamokuB; $("home").onclick = home;
   scrollTo(0, 0);
@@ -1055,7 +1120,7 @@ function mockStart() {
   var b = [], T = kbThemes(), n = Math.floor(NB / T.length);
   T.forEach(function (t) { b = b.concat(lessSeen(QB.filter(function (q) { return q.th === t; })).slice(0, n)); });
   if (b.length < NB) b = b.concat(lessSeen(QB.filter(function (q) { return b.indexOf(q) < 0; })).slice(0, NB - b.length));
-  MK = { t: now(), a: shuf(a).map(function (q) { return [q.id, shuf(q.c.map(function (c, i) { return i; }))]; }), b: shuf(b).map(function (q) { return q.id; }), ans: {}, fl: {}, i: 0, el: 0, m: kind.m };
+  MK = { t: now(), a: shuf(a).map(function (q) { return [q.id, shuf(q.c.map(function (c, i) { return i; }))]; }), b: shuf(b).map(function (q) { return q.id; }), ans: {}, fl: {}, i: 0, el: 0, m: kind.m, sn: a.concat(b).filter(function (q) { return QS[q.id]; }).map(function (q) { return q.id; }) };
   MOPEN = false; mockSave(); mockShow(0);
 }
 function mockAt(m, i) { var A = i < m.a.length, q = qById(A ? m.a[i][0] : m.b[i - m.a.length]); return { q: q, ord: A ? m.a[i][1] : q.c.map(function (c, k) { return k; }) }; }
@@ -1120,15 +1185,15 @@ window.addEventListener("pagehide", function () { if (view === "mock" && MK) { m
 function mockFinish(to) {
   mockAdd(); if (!MK) return;
   if (!mockOk(MK)) { mockMenu(); return; }
-  var m = MK, R = { t: now(), a: 0, an: m.a.length, b: 0, bn: m.b.length, min: Math.round(Math.min(m.el, mLim(m)) / 60000), lm: m.m || 120, un: 0, ch: {}, th: {} };
+  var m = MK, R = { t: now(), a: 0, an: m.a.length, b: 0, bn: m.b.length, min: Math.round(Math.min(m.el, mLim(m)) / 60000), lm: m.m || 120, un: 0, ch: {}, th: {} }, nw = [0, 0];
   if (to) R.to = 1;
   mockIds(m).forEach(function (id) {
-    var q = qById(id), B = isB(q), an = m.ans[id], ok = an === q.a, g = B ? R.th : R.ch, k = B ? q.th : q.ch, c = g[k] || (g[k] = [0, 0]);
+    var q = qById(id), B = isB(q), an = m.ans[id], ok = an === q.a; if (m.sn && m.sn.indexOf(id) < 0) { nw[1]++; if (ok) nw[0]++; } var g = B ? R.th : R.ch, k = B ? q.th : q.ch, c = g[k] || (g[k] = [0, 0]);
     c[1]++; if (ok) { c[0]++; if (B) R.b++; else R.a++; }
     if (an == null) R.un++; else qRec(id, ok);
   });
   (P.mock || (P.mock = [])).push(R);
-  m.end = R.t; m.r = R; MK = null; LS.set("mock", null); LS.set("mocklast", m); touch();
+  if (m.sn) m.nw = nw; m.end = R.t; m.r = R; MK = null; LS.set("mock", null); LS.set("mocklast", m); touch();
   if (to) toast(R.lm + "分たったので採点しました");
   mockResult(m);
 }
@@ -1139,6 +1204,7 @@ function mockResult(m) {
   h += '<p class="score">' + pts + '<small> / 1000点（目安）</small></p><p class="res ' + (pts >= 600 ? 'ok">合格の目安（600点）に届いています' : 'ng">合格の目安（600点）まで、あと' + (600 - pts) + '点') + '</p>';
   h += '<div class="tiles two"><div class="tile"><span class="tl1">科目A</span><span class="tv">' + R.a + '<small> / ' + R.an + '問</small></span><span class="tl2">正答率 ' + pct([R.a, R.an]) + '%</span></div><div class="tile"><span class="tl1">科目B</span><span class="tv">' + R.b + '<small> / ' + R.bn + '問</small></span><span class="tl2">正答率 ' + pct([R.b, R.bn]) + '%</span></div></div>';
   h += '<p class="note">点数は「正解数 ÷ ' + (R.an + R.bn) + ' × 1000」で出した目安です。本番は問題ごとの難しさを考えた方式（IRT）で採点するので、同じ点になるとは限りません。</p>';
+  if (m.nw && m.nw[1] < R.an + R.bn) h += '<div class="box"><p>' + (R.an + R.bn) + '問中 ' + (R.an + R.bn - m.nw[1]) + '問は、以前に解いたことがある問題です。' + (m.nw[1] ? '<b>初めて見る問題だけの正答率は ' + pct(m.nw) + '%</b>（' + m.nw[0] + ' / ' + m.nw[1] + '問）で、こちらのほうが本番の実力に近い数字です。' : '') + '</p></div>';
   var W = [];
   Object.keys(R.ch).forEach(function (k) { W.push({ nm: CH[k], k: k, c: R.ch[k] }); });
   Object.keys(R.th).forEach(function (k) { W.push({ nm: k, k: k, b: 1, c: R.th[k] }); });
@@ -1317,7 +1383,7 @@ function dict() {
   $("no").textContent = "用語辞典（全" + TERMS.length + "語・解説 " + Object.keys(EX).length + "語）"; $("sc").textContent = "";
   var h = '<input type="text" id="dq" placeholder="用語・略語・意味・メモで検索（例：XSS、ぼっと、きょうい）" aria-label="検索" value="' + esc(DQ.q) + '">';
   h += '<p class="row"><select id="dch"><option value="">すべての章</option>' + Object.keys(CH).map(function (k) { return '<option value="' + esc(k) + '">' + esc(CH[k]) + '</option>'; }).join("") + '</select> ';
-  h += '<select id="dimp"><option value="">重要度すべて</option><option value="2">◎だけ</option><option value="1">○以上</option></select></p>';
+  h += '<select id="dimp"><option value="">重要度すべて</option><option value="2">◎ 最重要だけ</option><option value="1">◎と○</option></select></p>';
   h += '<div class="chips"><label><input type="checkbox" id="dfav"' + (DQ.fav ? " checked" : "") + '>★ お気に入りだけ（' + Object.keys(FAV).length + '）</label><label><input type="checkbox" id="dmemo"' + (DQ.memo ? " checked" : "") + '>メモがある用語だけ（' + Object.keys(MEMO).length + '）</label></div>';
   h += '<p class="count" id="dcnt"></p><div id="dlist"></div><button class="btn" id="dback">メニューへ戻る</button>';
   $("box").innerHTML = h;
@@ -1368,7 +1434,21 @@ function openTerm(id) {
   renderTerm();
 }
 function closeTerm() { var n = DS.length; if (!n) return; DS = []; renderTerm(); try { history.go(-n); } catch (e) { } }
-window.addEventListener("popstate", function () { if (DS.length) { DS.pop(); renderTerm(); } });
+/* 端末の「戻る」：履歴に1つだけ「つっかい棒」を置き、戻る操作でアプリの外に出ず、1つ前の画面に戻す */
+var ARM = !!(history.state && history.state.sgtrap);
+function arm() { if (ARM || DS.length) return; ARM = true; try { history.pushState({ sgtrap: 1 }, ""); } catch (e) { } }
+document.addEventListener("click", arm, true); document.addEventListener("keydown", arm, true);
+function goBack() {
+  if (!META) return; if (view === "home") { toast("もう一度戻ると、アプリを閉じます"); return; }
+  var b = ["quit", "mret", "mpause", "rlist", "mmenu", "kmenu", "bmenu"].map($).filter(function (x) { return x && $("box").contains(x); })[0];
+  if (VP) { stopSpeech(); VP = null; home(); } else if (b) b.click(); else home();
+  arm();
+}
+window.addEventListener("popstate", function (e) {
+  if (DS.length) { DS.pop(); renderTerm(); return; }
+  if (e.state && (e.state.sgtrap || e.state.sgdict)) return;   // 用語の解説を閉じたときの後始末
+  ARM = false; goBack();
+});
 function renderTerm() {
   var ov = $("ov");
   if (!DS.length) { ov.hidden = true; document.body.classList.remove("ovon"); return; }

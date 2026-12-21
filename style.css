@@ -8,7 +8,7 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;
 .sync{flex:1;text-align:right;font-size:.78rem;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sync.ok{color:var(--ok)}.sync.warn{color:var(--star)}.sync.err{color:var(--ng)}
 .gear{font:inherit;font-size:.85rem;font-weight:700;background:transparent;color:var(--acc);border:1.5px solid var(--line);border-radius:8px;padding:3px 10px;cursor:pointer}
-main{max-width:680px;margin:0 auto;padding:12px 14px calc(60px + env(safe-area-inset-bottom))}
+main{max-width:680px;margin:0 auto;padding:12px 14px calc(96px + env(safe-area-inset-bottom))}
 h2{font-size:.9rem;margin:18px 0 6px;color:var(--acc)}
 h3{font-size:.88rem;margin:14px 0 4px}
 .meta{display:flex;justify-content:space-between;color:var(--sub);font-size:.85rem;margin:0 0 8px}
@@ -44,7 +44,7 @@ dl{margin:0;font-size:.87rem}dt{font-weight:700;margin-top:8px}dd{margin:0;color
 code{font-size:.85em;background:var(--bg);border-radius:4px;padding:1px 4px}
 a{color:var(--acc)}
 table.dev{width:100%;border-collapse:collapse;font-size:.85rem}table.dev td{border-top:1px solid var(--line);padding:6px 4px}
-.toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--card);font-size:.88rem;border-radius:8px;padding:8px 14px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:92vw}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--card);font-size:.88rem;border-radius:8px;padding:8px 14px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:92vw}
 .toast.on{opacity:.95}
 .err{color:var(--ng)}
 
@@ -140,3 +140,10 @@ table.br td:nth-child(2){white-space:nowrap}table.br td:nth-child(3){width:26%}
 .drow .dt.sm{font-weight:600;font-size:.92rem}
 /* 消えない警告の帯 */
 #warn{max-width:680px;margin:0 auto;padding:0 14px}.wb{background:var(--ngbg);border:1.5px solid var(--ng);border-radius:8px;padding:10px 13px;margin:10px 0 0;font-size:.9rem}.wb p{margin:0}.wb .btn{margin-top:8px;padding:7px 14px}.sync{cursor:pointer}
+/* 今日の学習・固定の「次の問題」・押しやすさ */
+button.tile{border:1px solid var(--line);text-align:left;cursor:pointer;font:inherit;color:inherit}button.tile:disabled{cursor:default}
+.btn.big{padding:13px 16px;margin:10px 0 0;font-size:1.08rem}.btn.big small{display:block;font-size:.8rem;font-weight:600;opacity:.9}
+.nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.nav .btn{margin:0;padding:10px 6px;font-size:.92rem;min-height:46px}
+#next{position:fixed;z-index:6;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(652px,calc(100% - 28px));margin:0;padding:13px;box-shadow:0 2px 14px rgba(0,0,0,.3)}
+.gear{min-height:40px}select{min-height:40px}.chips label{padding:6px 0}summary{padding:8px 0;font-weight:700;font-size:.95rem}.note{font-size:.84rem}
+#cond{margin-top:18px;border-top:1px solid var(--line)}

@@ -1,7 +1,7 @@
 // 出題形式・お気に入り・メモ
 const { chromium, ck, OFF, run } = require('./lib');
 run(async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:390,height:900}});
-const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.addInitScript(()=>localStorage.setItem("sgo_cond","true"));const errs=[];p.on('pageerror',e=>errs.push(e.message));
 await p.goto(OFF);await p.waitForSelector('#todict');
 const T=await p.evaluate(()=>window.SG_EMBED.content.terms);
 const correct=async()=>{ // 正解の選択肢番号を求める
