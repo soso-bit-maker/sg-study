@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.1.0";
+var APP_VERSION = "1.1.1";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -532,7 +532,9 @@ function renderTerm() {
   var sib = TERMS.filter(function (o) { return o.sec === t.sec && o !== t; });
   if (sib.length) h += '<h2>同じ節（' + esc(META.sections[t.sec]) + '）の用語</h2><p class="sib">' + sib.map(function (o) { return star(o) + '<a href="#" class="tl" data-id="' + o.id + '">' + esc(o.term) + '</a>'; }).join("　") + '</p>';
   h += '<h2>自分の記録</h2><p>解答 ' + (MS[t.id] || 0) + '回・復習リスト ' + (MM[t.id] ? '入っている（間違い ' + MM[t.id] + '回）' : '入っていない') + '</p>';
-  h += '<p class="src">出典：' + esc(bookLong(t.book)) + (x && x.src && x.src.text ? '（テキスト ' + esc(x.src.text) + '）' : '') + '</p>';
+  var sp = [];
+  if (x && x.src) { if (x.src.text) sp.push('テキスト ' + x.src.text); if (x.src.tettei) sp.push('徹底攻略 ' + x.src.tettei); }
+  h += '<p class="src">出典：' + esc(bookLong(t.book)) + (sp.length ? '<br>参照ページ：' + esc(sp.join('／')) : '') + '</p>';
   $("ovbody").innerHTML = h;
   $("ovback").textContent = DS.length > 1 ? "← " + BYID[DS[DS.length - 2]].term : "← 戻る";
   ov.hidden = false; document.body.classList.add("ovon"); ov.scrollTop = 0;
