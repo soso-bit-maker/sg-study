@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.6.0";
+var APP_VERSION = "1.7.0";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -17,6 +17,19 @@ var LS = {
 };
 var toastT;
 function toast(msg) { var t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("on"); }, 2600); }
+
+/* 消えない警告の帯。key ごとに1つ。btns = [[文字, 処理]…] */
+var WARN = {};
+function warn(key, msg, btns) { if (msg) WARN[key] = [msg, btns || []]; else if (WARN[key]) delete WARN[key]; else return; drawWarn(); }
+function drawWarn() {
+  var w = $("warn"); if (!w) { w = document.createElement("div"); w.id = "warn"; w.setAttribute("role", "alert"); $("top").parentNode.insertBefore(w, $("top").nextSibling); }
+  w.innerHTML = "";
+  Object.keys(WARN).forEach(function (k) {
+    var d = document.createElement("div"), p = document.createElement("p"); d.className = "wb"; p.textContent = WARN[k][0]; d.appendChild(p);
+    WARN[k][1].concat([["閉じる", function () { warn(k); }]]).forEach(function (b, i, all) { var x = document.createElement("button"); x.className = "btn" + (i === all.length - 1 ? " alt" : ""); x.textContent = b[0]; x.onclick = b[1]; d.appendChild(x); });
+    w.appendChild(d);
+  });
+}
 
 /* ---------- 教材データ ---------- */
 var META, TERMS = [], AB = {}, BYID = {}, ABRE = null, CH = {}, EX = {}, QA = [], QB = [], YM = {}, TQ = {};
@@ -75,13 +88,13 @@ function putFile(path, text, sha, msg) {
   if (sha) body.sha = sha;
   return gh("contents/" + path, { method: "PUT", body: JSON.stringify(body) });
 }
-async function fileSha(path) {
-  var r = await gh("contents/" + path + "?ref=" + encodeURIComponent(cfg.branch));
+async function fileSha(path) {   // 1MBを超えるファイルでも取れるように、フォルダの一覧から調べる
+  var i = path.lastIndexOf("/"), r = await gh("contents/" + path.slice(0, i) + "?ref=" + encodeURIComponent(cfg.branch));
   if (r.status === 404) return null;
   if (!r.ok) throw httpErr(r);
-  return (await r.json()).sha;
+  var f = (await r.json()).filter(function (x) { return x.name === path.slice(i + 1); })[0]; return f ? f.sha : null;
 }
-async function putFileSafe(path, text, sha, msg) {
+async function putFileSafe(path, text, sha, msg) {   // 学習記録には使わない（上書きになるため）
   var r = await putFile(path, text, sha, msg);
   if (r.status === 409 || r.status === 422) { r = await putFile(path, text, await fileSha(path), msg); }
   if (!r.ok) throw httpErr(r, "保存");
@@ -91,6 +104,31 @@ async function putFileSafe(path, text, sha, msg) {
 /* 教材ファイル：端末内（Cache Storage）に保存し、オフラインでも使う */
 var CFILES = ["meta", "terms", "abbr", "explain", "qa", "qb", "yomi"], OPTIONAL = { explain: '{"version":0,"items":{}}', qa: '{"version":0,"items":[]}', qb: '{"version":0,"items":[]}', yomi: '{"version":0,"items":{}}' };
 function ckey(f) { return new Request(location.origin + "/__sg-content/" + f + ".json"); }
+/* 教材の形の検査。直し間違えた教材を取り込んで、アプリが起動できなくなるのを防ぐ */
+function checkContent(f, d) {
+  var bad = function (m) { throw new Error("教材 " + f + ".json：" + m); }, S = function (x) { return typeof x === "string" && x; };
+  if (!d || typeof d !== "object") bad("中身がありません");
+  if (f === "meta") { if (!d.chapters || !Array.isArray(d.sections) || !Array.isArray(d.books)) bad("chapters・sections・books のどれかがありません"); }
+  else if (f === "terms") {
+    if (!Array.isArray(d) || !d.length) bad("用語の一覧がありません");
+    var seen = {};
+    d.forEach(function (t, i) { var w = (i + 1) + "番目（" + (t && (t.id || t.term) || "?") + "）"; if (!t) bad(w + "が空です"); ["id", "term", "key", "mean"].forEach(function (k) { if (!S(t[k])) bad(w + "に " + k + " がありません"); }); if (typeof t.ch !== "number" || typeof t.sec !== "number") bad(w + "の ch か sec が数字ではありません"); if (seen[t.id]) bad(w + "の id が重複しています"); seen[t.id] = 1; });
+  } else if (f === "qa" || f === "qb") {
+    if (!Array.isArray(d.items)) bad("items がありません");
+    var ids = {};
+    d.items.forEach(function (q, i) {
+      var w = (i + 1) + "番目（" + (q && q.id || "?") + "）";
+      if (!q || !S(q.id) || !S(q.q)) bad(w + "に id か q がありません");
+      if (ids[q.id]) bad(w + "の id が重複しています"); ids[q.id] = 1;
+      if (!Array.isArray(q.c) || q.c.length < 2 || !q.c.every(S)) bad(w + "の選択肢 c が正しくありません");
+      if (!(q.a >= 0 && q.a < q.c.length)) bad(w + "の正解 a が選択肢の数に合いません");
+      if (f === "qa" ? !Array.isArray(q.e) || q.e.length !== q.c.length || typeof q.sec !== "number" : !S(q.s) || !S(q.th) || !S(q.ti) || !Array.isArray(q.x)) bad(w + "の解説などの項目が足りません");
+    });
+  } else if (f === "explain") {
+    if (!d.items || typeof d.items !== "object") bad("items がありません");
+    Object.keys(d.items).forEach(function (k) { if (!d.items[k] || !S(d.items[k].short)) bad(k + " に short がありません"); });
+  } else if (f === "yomi") { if (!d.items || !Object.keys(d.items).every(function (k) { return S(d.items[k]); })) bad("items が正しくありません"); }
+}
 async function loadCached() {
   if (!window.caches) return null;
   var c = await caches.open("sg-content"), out = {};
@@ -102,17 +140,22 @@ async function loadCached() {
   return out;
 }
 async function fetchContent() {
-  var c = await caches.open("sg-content"), changed = false;
+  var c = await caches.open("sg-content"), changed = false, errs = [];
   for (var i = 0; i < CFILES.length; i++) {
     var f = CFILES[i], old = await c.match(ckey(f)), et = old && old.headers.get("x-etag");
     var r = await gh("contents/content/" + f + ".json?ref=" + encodeURIComponent(cfg.branch), { accept: RAW, headers: et ? { "If-None-Match": et } : null });
     if (r.status === 304) continue;
     var txt;
     if (r.status === 404 && OPTIONAL[f]) { if (old) continue; txt = OPTIONAL[f]; }
-    else { if (!r.ok) throw httpErr(r, "教材 " + f + ".json の取得"); txt = await r.text(); JSON.parse(txt); }
+    else { if (!r.ok) throw httpErr(r, "教材 " + f + ".json の取得"); txt = await r.text(); }
+    try {
+      var js; try { js = JSON.parse(txt); } catch (e) { throw new Error("教材 " + f + ".json：書き方に誤りがあります（" + e.message + "）"); }
+      checkContent(f, js);
+    } catch (e) { if (!old) throw e; errs.push(e.message); continue; }
     await c.put(ckey(f), new Response(txt, { headers: { "content-type": "application/json", "x-etag": r.headers.get("etag") || "" } }));
     changed = true;
   }
+  warn("content", errs.length ? "教材に誤りがあるため、前の版の教材を使っています。" + errs.join("／") : "");
   return changed;
 }
 
@@ -129,9 +172,46 @@ async function fetchContent() {
 var DEV = LS.get("dev", null);
 if (!DEV) { DEV = { id: "d" + now().toString(36) + Math.random().toString(36).slice(2, 8), name: guessName() }; LS.set("dev", DEV); }
 function guessName() { var u = navigator.userAgent; return (EMB ? "スタンドアロン " : "") + (/iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows PC" : "この端末"); }
-var P = LS.get("prog", null) || { fmt: "sg-progress", v: 1, dev: DEV.id, name: DEV.name, u: 0, G: 0, legacy: [], terms: {} };
+var PBAD = (function () { try { var v = localStorage.getItem(PFX + "prog"); if (v == null) return false; JSON.parse(v).terms.x; return false; } catch (e) { try { localStorage.setItem(PFX + "prog_bad", localStorage.getItem(PFX + "prog")); } catch (e2) { } return true; } })();
+var P = (!PBAD && LS.get("prog", null)) || { fmt: "sg-progress", v: 1, dev: DEV.id, name: DEV.name, u: 0, G: 0, legacy: [], terms: {} };
 var OTH = LS.get("oth", {});                 // 他端末: {端末ID: {sha, data}}
 var SY = LS.get("sync", { mySha: null, dirty: false, last: 0 });
+if (!P.u) SY.mySha = null;                  // 端末内の記録がない・壊れている：GitHubにある自分の記録を必ず読み直す
+/* 記録の形を整える（数字以外が混ざっても壊れない・画面に埋め込まれないようにする。時計が進んだ端末の未来の時刻は現在に直す） */
+function cleanP(d) {
+  var N = function (v) { v = Number(v); return isFinite(v) && v > 0 ? v : 0; }, lim = now() + 6e5, T = function (v) { v = N(v); return v > lim ? now() : v; };
+  var D = function (v) { return Math.min(N(v), now() + 130 * DAY); }, each = function (o, re, f) { var r = {}; Object.keys(o && typeof o === "object" ? o : {}).forEach(function (k) { if (re.test(k)) { var v = f(o[k]); if (v) r[k] = v; } }); return r; };
+  var ID = /^[\w-]+$/, srs = function (r, F) { if (!r || typeof r !== "object") return null; var o = {}; Object.keys(F).forEach(function (k) { if (r[k] != null) o[k] = F[k](r[k]); }); return o; };
+  var pair = function (a) { return Array.isArray(a) ? [N(a[0]), N(a[1])] : null; };
+  var o = { fmt: "sg-progress", v: 1, dev: String(d.dev || "").replace(/[^a-z0-9]/g, ""), name: String(d.name || "").slice(0, 60), u: N(d.u), G: T(d.G), legacy: (Array.isArray(d.legacy) ? d.legacy : []).map(Number).filter(isFinite) };
+  o.terms = each(d.terms, ID, function (r) { return srs(r, { s: N, m: N, mt: T, x: T, w: N, lv: function (v) { return Math.min(7, Math.floor(N(v))); }, due: D, lt: T }); });
+  o.days = each(d.days, /^\d{4}-\d\d-\d\d$/, pair); o.conf = each(d.conf, /^[\w-]+>[\w-]+$/, N);
+  if (d.set) o.set = { exam: /^\d{4}-\d\d-\d\d$/.test(d.set.exam) ? d.set.exam : "", goal: N(d.set.goal) || 30, t: T(d.set.t) };
+  o.fav = each(d.fav, ID, function (a) { return Array.isArray(a) ? [a[0] ? 1 : 0, T(a[1])] : null; });
+  o.memo = each(d.memo, ID, function (a) { return Array.isArray(a) ? [String(a[0]), T(a[1])] : null; });
+  o.qa = each(d.qa, ID, function (r) { return srs(r, { s: N, w: N, ok: function (v) { return v ? 1 : 0; }, lt: T, lv: function (v) { return Math.min(7, Math.floor(N(v))); }, due: D }); });
+  o.mock = (Array.isArray(d.mock) ? d.mock : []).filter(function (m) { return m && m.t; }).map(function (m) { var r = {}; ["t", "a", "an", "b", "bn", "min", "lm", "un", "to", "old"].forEach(function (k) { if (m[k] != null) r[k] = N(m[k]); }); r.ch = each(m.ch, /^\d+$/, pair); r.th = each(m.th, /./, pair); return r; });
+  return o;
+}
+/* 同じ端末の記録の2つの控えを合わせる（回数は大きいほう、状態は新しいほう）。どちらの記録も減らさない */
+function mergeP(a, b) {
+  var o = cleanP(a), c = cleanP(b), mx = function (x, y) { return Math.max(x || 0, y || 0); };
+  var keys = function (x, y, f) { Object.keys(y).forEach(function (k) { x[k] = x[k] == null ? y[k] : f(x[k], y[k]); }); };
+  var newer = function (x, y) { return y[1] > x[1] ? y : x; }, pmax = function (x, y) { return [mx(x[0], y[0]), mx(x[1], y[1])]; };
+  if (c.u > o.u) o.name = c.name;
+  o.u = mx(o.u, c.u); o.G = mx(o.G, c.G); c.legacy.forEach(function (h) { if (o.legacy.indexOf(h) < 0) o.legacy.push(h); });
+  keys(o.terms, c.terms, function (x, y) {
+    var r = {}, nx = (y.lt || 0) > (x.lt || 0) ? y : x, my = mx(y.mt, y.x), mm = mx(x.mt, x.x);
+    ["s", "w", "x"].forEach(function (k) { if (x[k] != null || y[k] != null) r[k] = mx(x[k], y[k]); });
+    var q = my > mm || (my === mm && (y.m || 0) > (x.m || 0)) ? y : x; if (q.m != null) r.m = q.m; if (q.mt) r.mt = q.mt;
+    ["lv", "due", "lt"].forEach(function (k) { if (nx[k] != null) r[k] = nx[k]; }); return r;
+  });
+  keys(o.days, c.days, pmax); keys(o.conf, c.conf, mx); keys(o.fav, c.fav, newer); keys(o.memo, c.memo, newer);
+  keys(o.qa, c.qa, function (x, y) { var n = (y.lt || 0) > (x.lt || 0) ? y : x, r = {}; Object.keys(n).forEach(function (k) { r[k] = n[k]; }); r.s = mx(x.s, y.s); r.w = mx(x.w, y.w); return r; });
+  if (c.set && (!o.set || c.set.t > o.set.t)) o.set = c.set;
+  c.mock.forEach(function (m) { if (!o.mock.some(function (n) { return n.t === m.t; })) o.mock.push(m); });
+  return o;
+}
 var MS = {}, MM = {};                        // 合算した解答回数・間違い回数
 var QS = {}, QL = {}, QW = {};
 var SR = {}, WW = {}, DAYS = {}, CONF = {}, SET = { exam: "", goal: 30 }, FAV = {}, QFAV = {}, MEMO = {}, MOCKS = [];
@@ -221,7 +301,28 @@ document.addEventListener("click", function (e) {
 });
 function clearMiss(id) { var r = mine(id); r.x = now(); r.m = 0; srsSet(id, 5, sod(now()) + IV[5] * DAY); touch(); }
 function clearAllMiss() { P.G = now(); Object.keys(P.terms).forEach(function (k) { P.terms[k].m = 0; }); touch(); }
-function persist() { LS.set("prog", P); LS.set("sync", SY); }
+var PU = P.u;   // この画面が最後に読み書きした記録の時刻。違っていたら、別のタブが書き込んでいる
+function reloadP() {
+  var s = LS.get("prog", null); if (!s || !s.terms || s.u === PU) return false;
+  P = mergeP(P, s); PU = s.u;
+  var y = LS.get("sync", null), d = SY.dirty || JSON.stringify(P) !== JSON.stringify(cleanP(s));
+  if (y && y.last > SY.last) { d = d || y.dirty; SY = y; }
+  SY.dirty = d; return true;
+}
+function persist() {
+  reloadP();
+  var ok = LS.set("prog", P); if (ok) PU = P.u; ok = LS.set("sync", SY) && ok;
+  warn("save", ok ? "" : "この端末に記録を保存できませんでした（保存領域がいっぱいの可能性があります）。アプリを閉じる前に、記録を書き出してください。", [["記録を書き出す", function () { download("SG-Study-progress-" + stamp() + ".json", JSON.stringify(bundle())); }]]);
+}
+function otherTab() { if (!reloadP()) return; recompute(); showSync(); redrawHome(); }
+window.addEventListener("storage", function (e) { if (e.key === PFX + "prog") otherTab(); });
+window.addEventListener("pageshow", function () { if (META) otherTab(); });
+/* ホームの描き直し。入力中や設定欄を開いている間はしない */
+function redrawHome() {
+  if (view !== "home") return; var a = document.activeElement;
+  if (($("goalf") && !$("goalf").hidden) || (a && $("box").contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName))) return;
+  home();
+}
 function touch() { P.u = now(); P.name = DEV.name; SY.dirty = true; persist(); recompute(); scheduleSync(); }
 
 /* ---------- 同期 ---------- */
@@ -240,7 +341,17 @@ function showSync() {
   else { txt = "同期済 " + fmtTime(SY.last); cls += " ok"; }
   s.className = cls; s.textContent = txt;
 }
-function scheduleSync() { showSync(); if (EMB) return; clearTimeout(syncT); syncT = setTimeout(sync, 8000); }
+/* 解答が止まって20秒後、かつ前回の送信から2分以上あけて送る（画面を離れるときはすぐ送る） */
+var lastPush = 0;
+function scheduleSync() { showSync(); if (EMB) return; clearTimeout(syncT); syncT = setTimeout(sync, Math.max(20000, lastPush + 120000 - now())); }
+function syncWarn() {
+  var s = syncErr && syncErr.status;
+  warn("sync", s === 401 || s === 403 || s === 404 ? "GitHubと同期できていません。" + syncErr.message + "。記録はこの端末に残っています。" : "", [["トークンを入れ直す", function () { setup(); scrollTo(0, 0); }]]);
+}
+function expWarn() {
+  var d = cfg.exp ? Math.ceil((new Date(cfg.exp + "T00:00:00").getTime() - now()) / DAY) : null;
+  warn("exp", !EMB && d != null && d >= 0 && d <= 14 && !syncErr ? "トークンの期限があと" + d + "日で切れます。GitHubで新しいトークンを作って、入れ直してください。" : "", [["入れ直す", function () { setup(); scrollTo(0, 0); }]]);
+}
 async function pull() {
   var r = await gh("contents/progress?ref=" + encodeURIComponent(cfg.branch)), list = [];
   if (r.status !== 404) { if (!r.ok) throw httpErr(r, "記録の取得"); list = await r.json(); }
@@ -248,22 +359,33 @@ async function pull() {
   for (var i = 0; i < list.length; i++) {
     var f = list[i]; if (!/^[a-z0-9]+\.json$/.test(f.name)) continue;
     var id = f.name.slice(0, -5);
-    if (id === DEV.id) { ownFound = true; SY.mySha = f.sha; continue; }
+    if (id === DEV.id) { ownFound = true; if (SY.mySha !== f.sha) await pullOwn(f.sha); continue; }
     found[id] = 1;
     if (OTH[id] && OTH[id].sha === f.sha) continue;
     var rr = await gh("contents/" + f.path + "?ref=" + encodeURIComponent(cfg.branch), { accept: RAW });
     if (!rr.ok) continue;
-    try { var d = JSON.parse(await rr.text()); if (d.fmt === "sg-progress" && d.terms) OTH[id] = { sha: f.sha, data: d }; } catch (e) { }
+    try { var d = JSON.parse(await rr.text()); if (d.fmt === "sg-progress" && d.terms) { d.dev = id; OTH[id] = { sha: f.sha, data: cleanP(d) }; } } catch (e) { }
   }
   Object.keys(OTH).forEach(function (k) { if (!found[k]) delete OTH[k]; });
   if (!ownFound) { SY.mySha = null; if (P.u) SY.dirty = true; }
   LS.set("oth", OTH);
 }
+/* GitHub上の自分の記録が、この端末の知らないうちに変わっていたとき：中身を読んで合わせる（消さない） */
+async function pullOwn(sha) {
+  var r = await gh("contents/" + myPath() + "?ref=" + encodeURIComponent(cfg.branch), { accept: RAW }); if (!r.ok) throw httpErr(r, "記録の取得");
+  var d = null; try { d = JSON.parse(await r.text()); } catch (e) { }
+  if (d && d.terms) { P = mergeP(P, d); if (JSON.stringify(P) !== JSON.stringify(cleanP(d))) SY.dirty = true; }
+  SY.mySha = sha; persist();
+}
 async function push() {
   if (!SY.dirty) return;
-  var u = P.u;
-  SY.mySha = await putFileSafe(myPath(), JSON.stringify(P), SY.mySha, "記録: " + DEV.name);
-  if (P.u === u) SY.dirty = false;
+  for (var i = 0; i < 3; i++) {
+    var u = P.u, r = await putFile(myPath(), JSON.stringify(P), SY.mySha, "記録: " + DEV.name);
+    if (r.status === 409 || r.status === 422) { var s = await fileSha(myPath()); if (s) await pullOwn(s); else SY.mySha = null; SY.dirty = true; continue; }
+    if (!r.ok) throw httpErr(r, "記録の保存");
+    SY.mySha = (await r.json()).content.sha; lastPush = now(); if (P.u === u) SY.dirty = false; return;
+  }
+  throw new Error("記録の保存が重なりました。少し待ってから、もう一度同期してください");
 }
 async function sync() {
   clearTimeout(syncT);
@@ -272,11 +394,15 @@ async function sync() {
   syncing = true; showSync();
   try { await pull(); await push(); SY.last = now(); syncErr = null; }
   catch (e) { syncErr = e; }
-  finally { syncing = false; persist(); recompute(); showSync(); }
-  if (view === "home") home();
+  finally { syncing = false; persist(); recompute(); showSync(); syncWarn(); expWarn(); }
+  redrawHome();
   if (view === "settings" && $("syncmsg")) $("syncmsg").textContent = syncErr ? syncErr.message : "同期しました（" + fmtTime(SY.last) + "）";
 }
-document.addEventListener("visibilitychange", function () { if (document.hidden) { if (SY.dirty) sync(); } else if (now() - SY.last > 60000) sync(); });
+var today = dkey();
+function dayTurn() { if (dkey() !== today) { today = dkey(); if (META) { recompute(); redrawHome(); } } }
+document.addEventListener("visibilitychange", function () { if (document.hidden) { if (SY.dirty) sync(); return; } if (META) otherTab(); dayTurn(); if (now() - SY.last > 60000) sync(); });
+setInterval(dayTurn, 60000);
+$("sync").onclick = function () { if (EMB) return; toast(syncErr ? syncErr.message : SY.dirty ? "まだGitHubに送っていない記録があります。いま送ります" : "最後の同期：" + fmtTime(SY.last)); sync(); };
 window.addEventListener("online", function () { sync(); });
 window.addEventListener("offline", showSync);
 setInterval(function () { if (!document.hidden) sync(); }, 300000);
@@ -287,12 +413,19 @@ async function importProgress(text) {
   var d = JSON.parse(text), list = d.fmt === "sg-progress-bundle" ? d.devices : d.fmt === "sg-progress" ? [d] : null;
   if (!list) throw new Error("SG Studyの記録ファイルではありません");
   var n = 0;
+  if (!EMB && cfg.token) await pull();   // GitHub上の最新の記録と比べる（古いバックアップで上書きしないため）
   for (var i = 0; i < list.length; i++) {
     var x = list[i];
-    if (!x || x.fmt !== "sg-progress" || !x.terms || !/^[a-z0-9]+$/.test(x.dev) || x.dev === DEV.id) continue;
-    if (OTH[x.dev] && (OTH[x.dev].data.u || 0) >= (x.u || 0)) continue;
+    if (!x || x.fmt !== "sg-progress" || !x.terms || !/^[a-z0-9]+$/.test(x.dev)) continue;
+    x = cleanP(x);
+    if (x.dev === DEV.id) { var b = JSON.stringify(cleanP(P)), m = mergeP(P, x); if (JSON.stringify(m) !== b) { P = m; touch(); n++; } continue; }
+    var had = OTH[x.dev]; if (had && (had.data.u || 0) >= x.u) continue;
+    if (had) x = mergeP(had.data, x);
     var sha = null;
-    if (!EMB && cfg.token) sha = await putFileSafe("progress/" + x.dev + ".json", JSON.stringify(x), OTH[x.dev] ? OTH[x.dev].sha : null, "記録の読み込み: " + (x.name || x.dev));
+    if (!EMB && cfg.token) {
+      var r = await putFile("progress/" + x.dev + ".json", JSON.stringify(x), had ? had.sha : null, "記録の読み込み: " + (x.name || x.dev));
+      if (!r.ok) throw httpErr(r, "記録の保存"); sha = (await r.json()).content.sha;
+    }
     OTH[x.dev] = { sha: sha, data: x }; n++;
   }
   LS.set("oth", OTH); recompute();
@@ -311,7 +444,7 @@ function importLegacy(text) {
   if (!r) return "コードを読み取れませんでした。「SGG1:」から最後の「:END」まで全部貼り付けてください。";
   var h = 0; for (var i = 0; i < code.length; i++) h = (h * 31 + code.charCodeAt(i)) | 0;
   P.legacy = P.legacy || [];
-  if (P.legacy.indexOf(h) >= 0) return "このコードはすでに読み込み済みです。";
+  if (devs().some(function (d) { return (d.legacy || []).indexOf(h) >= 0; })) return "このコードはすでに読み込み済みです。";
   var rows = r[1] ? r[1].split(",").map(function (x) { return x.split(".").map(function (n) { return parseInt(n, 36); }); }) : [];
   if (!rows.every(function (x) { return x.length === 3 && TERMS[x[0]] && x[1] >= 0 && x[2] >= 0; })) return "コードの中身が正しくありません。";
   rows.forEach(function (x) {
@@ -327,7 +460,7 @@ function importLegacy(text) {
 function assemble(html, css, js, emb) {
   var data = JSON.stringify(emb).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   return html
-    .replace(/<link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n?/g, "")
+    .replace(/<link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n?/g, "").replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\n?/, "")
     .replace('<link rel="stylesheet" href="style.css">', function () { return "<style>\n" + css + "\n</style>"; })
     .replace('<script src="app.js"></' + 'script>', function () { return "<script>window.SG_EMBED=" + data + ";</" + "script>\n<script>\n" + js + "\n</" + "script>"; });
 }
@@ -1373,14 +1506,15 @@ function setup(msg) {
   h += '<label class="f" for="owner">GitHubのユーザー名</label><input type="text" id="owner" autocomplete="username" autocapitalize="off" spellcheck="false" value="' + esc(cfg.owner) + '">';
   h += '<label class="f" for="repo">データ用リポジトリ名</label><input type="text" id="repo" autocapitalize="off" spellcheck="false" value="' + esc(cfg.repo) + '">';
   h += '<label class="f" for="tok">トークン</label><input type="password" id="tok" name="sg-token" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="github_pat_…">';
-  h += '<button class="btn" id="conn">接続して始める</button><p class="note" id="msg" role="status">' + esc(msg || "") + '</p>';
+  h += '<label class="f" for="texp">トークンの期限（任意。14日前にお知らせします）</label><input type="date" id="texp" value="' + esc(cfg.exp || "") + '"><br>';
+  h += '<button class="btn" id="conn">接続して始める</button>' + (META ? '<button class="btn alt" id="sback">戻る</button>' : '') + '<p class="note" id="msg" role="status">' + esc(msg || "") + '</p>';
   h += '<p class="note">アプリの版：' + APP_VERSION + '</p>';
   h += '<p class="note">トークンはこの端末のブラウザの中だけに保存され、GitHub以外には送りません。このトークンでできるのは、選んだ1つのリポジトリのファイルの読み書きだけです。端末をなくしたときは、GitHubの設定画面でこのトークンを削除してください。</p>';
   $("box").innerHTML = h;
-  $("conn").onclick = connect;
+  $("conn").onclick = connect; if ($("sback")) $("sback").onclick = settings;
 }
 async function connect() {
-  var owner = $("owner").value.trim(), repo = $("repo").value.trim(), tok = $("tok").value.trim();
+  var owner = $("owner").value.trim(), repo = $("repo").value.trim(), tok = $("tok").value.trim(), exp = $("texp").value;
   var old = { owner: cfg.owner, repo: cfg.repo, token: cfg.token };
   if (!owner || !repo || (!tok && !cfg.token)) { $("msg").textContent = "3つとも入力してください。"; return; }
   cfg.owner = owner; cfg.repo = repo; if (tok) cfg.token = tok;
@@ -1392,6 +1526,7 @@ async function connect() {
     if (info.permissions && !info.permissions.push) throw new Error("このトークンには書き込み権限がありません（Contents を Read and write に）");
     cfg.branch = info.default_branch || "main";
     await fetchContent();
+    cfg.exp = exp; syncErr = null; warn("sync"); warn("exp"); keepStore();
     saveCfg();
     applyContent(await loadCached()); recompute(); home(); toast("接続しました"); sync();
   } catch (e) {
@@ -1480,6 +1615,7 @@ function fatal(msg) {
   $("box").innerHTML = '<p class="err">' + esc(msg) + '</p><button class="btn" id="retry">もう一度試す</button><button class="btn alt" id="reconf">接続設定を開く</button>';
   $("retry").onclick = function () { location.reload(); }; $("reconf").onclick = function () { setup(); };
 }
+function keepStore() { try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () { }); } catch (e) { } }   // 端末の空き不足で記録が自動削除されにくくする
 async function boot() {
   if (EMB) {
     applyContent(EMB.content);
@@ -1488,10 +1624,11 @@ async function boot() {
   }
   if ("serviceWorker" in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(function () { });
   if (!cfg.token || !cfg.owner) { showSync(); setup(); return; }
-  var c = null; try { c = await loadCached(); } catch (e) { }
+  keepStore(); if (PBAD) toast("端末内の記録が壊れていたので、GitHubの記録から戻します");
+  var c = null; try { c = await loadCached(); if (c) CFILES.forEach(function (f) { checkContent(f, c[f]); }); applyContent(c); } catch (e) { c = null; await caches.delete("sg-content").catch(function () { }); }
   if (c) {
-    applyContent(c); recompute(); home(); showSync();
-    if (canSync()) { try { if (await fetchContent()) { applyContent(await loadCached()); recompute(); if (view === "home") home(); toast("教材データを更新しました"); } } catch (e) { } }
+    recompute(); home(); showSync();
+    if (canSync()) { try { if (await fetchContent()) { applyContent(await loadCached()); recompute(); redrawHome(); toast("教材データを更新しました"); } } catch (e) { } }
     sync(); return;
   }
   showSync();

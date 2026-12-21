@@ -29,6 +29,7 @@ const emb = { built: Date.now(), version, content, progress: { fmt: "sg-progress
 const dataJs = JSON.stringify(emb).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 const html = read(path.join(app, "index.html"))
   .replace(/<link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n?/g, "")
+  .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\n?/, "")
   .replace('<link rel="stylesheet" href="style.css">', () => "<style>\n" + read(path.join(app, "style.css")) + "\n</style>")
   .replace('<script src="app.js"></script>', () => "<script>window.SG_EMBED=" + dataJs + ";</script>\n<script>\n" + read(path.join(app, "app.js")) + "\n</script>");
 fs.mkdirSync(path.dirname(out), { recursive: true });

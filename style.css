@@ -138,3 +138,5 @@ body.mocking .meta{position:sticky;z-index:4;background:var(--bg);padding:4px 0;
 table.br td:nth-child(2){white-space:nowrap}table.br td:nth-child(3){width:26%}
 .scene table.sc td:first-child{min-width:6em}.swp{display:none}@media (max-width:560px){.swp{display:block}}
 .drow .dt.sm{font-weight:600;font-size:.92rem}
+/* 消えない警告の帯 */
+#warn{max-width:680px;margin:0 auto;padding:0 14px}.wb{background:var(--ngbg);border:1.5px solid var(--ng);border-radius:8px;padding:10px 13px;margin:10px 0 0;font-size:.9rem}.wb p{margin:0}.wb .btn{margin-top:8px;padding:7px 14px}.sync{cursor:pointer}
