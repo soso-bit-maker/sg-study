@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d5f96">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SG Study">
+<title>SG Study</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+<button id="logo" class="logo" type="button">SG Study</button>
+<span id="sync" class="sync" role="status"></span>
+<button id="gear" class="gear" type="button" aria-label="設定">設定</button>
+</header>
+<main>
+<div class="meta"><span id="no"></span><span id="sc"></span></div>
+<div class="card" id="box"><p>読み込み中…</p></div>
+</main>
+<div id="toast" class="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

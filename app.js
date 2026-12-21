@@ -1,0 +1,607 @@
+/* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
+"use strict";
+var APP_VERSION = "1.0.0";
+var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
+var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
+var API = "https://api.github.com";
+var RAW = "application/vnd.github.raw+json";
+
+var $ = function (i) { return document.getElementById(i); };
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
+function shuf(a) { a = a.slice(); for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+function now() { return Date.now(); }
+function fmtTime(ms) { if (!ms) return "—"; var d = new Date(ms); return (d.getMonth() + 1) + "/" + d.getDate() + " " + d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); }
+var LS = {
+  get: function (k, d) { try { var v = localStorage.getItem(PFX + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set: function (k, v) { try { localStorage.setItem(PFX + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+};
+var toastT;
+function toast(msg) { var t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("on"); }, 2600); }
+
+/* ---------- 教材データ ---------- */
+var META, TERMS = [], AB = {}, BYID = {}, ABRE = null, CH = {};
+var IMPS = ["無印", "○", "◎"], SRCS = ["テキスト", "徹底攻略", "テキスト・徹底攻略"];
+function bookLong(b) {
+  var B = META.books.map(function (x) { return x.short + "（『" + x.title + "』）"; });
+  return b === 2 ? B.join("／") : B[b];
+}
+function applyContent(c) {
+  META = c.meta; TERMS = c.terms; AB = c.abbr || {}; CH = META.chapters;
+  BYID = {}; TERMS.forEach(function (t) { BYID[t.id] = t; });
+  var keys = Object.keys(AB).sort(function (a, b) { return b.length - a.length; }).map(function (s) { return s.replace(/[.*+?^${}()|[\]\\\/&]/g, "\\$&"); });
+  ABRE = keys.length ? new RegExp("(^|[^A-Za-z0-9])(" + keys.join("|") + ")(?![A-Za-z0-9])", "g") : null;
+  initFilters();
+}
+function abbrs(text) {
+  if (!ABRE) return [];
+  var f = {}, m; ABRE.lastIndex = 0;
+  while ((m = ABRE.exec(text))) { f[m[2]] = 1; ABRE.lastIndex = m.index + m[1].length + m[2].length; }
+  return Object.keys(f);
+}
+function star(t) { return t.imp ? '<span class="imp">' + IMPS[t.imp] + '</span> ' : ''; }
+function place(t) { return esc(CH[t.ch]) + " ＞ " + esc(META.sections[t.sec]); }
+
+/* ---------- 接続設定 ---------- */
+function guessOwner() { var h = location.hostname; return /\.github\.io$/.test(h) ? h.split(".")[0] : ""; }
+var cfg = LS.get("cfg", null) || { owner: guessOwner(), repo: "sg-study-data", branch: "main", token: "" };
+function saveCfg() { LS.set("cfg", cfg); }
+
+function gh(path, o) {
+  o = o || {};
+  var h = { "Authorization": "Bearer " + cfg.token, "Accept": o.accept || "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+  if (o.headers) Object.keys(o.headers).forEach(function (k) { h[k] = o.headers[k]; });
+  if (o.body) h["Content-Type"] = "application/json";
+  return fetch(API + "/repos/" + encodeURIComponent(cfg.owner) + "/" + encodeURIComponent(cfg.repo) + "/" + path,
+    { method: o.method || "GET", headers: h, body: o.body, cache: "no-store" });
+}
+function httpErr(r, what) {
+  var m = r.status === 401 ? "トークンが正しくないか、期限切れです" :
+    r.status === 403 ? "アクセスが拒否されました（トークンの権限か利用回数の上限）" :
+    r.status === 404 ? "リポジトリかファイルが見つかりません（名前・トークンの対象リポジトリを確認）" : "GitHubの応答エラー " + r.status;
+  var e = new Error((what ? what + "：" : "") + m); e.status = r.status; return e;
+}
+function b64(s) {
+  var b = new TextEncoder().encode(s), o = "";
+  for (var i = 0; i < b.length; i += 0x8000) o += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(o);
+}
+function putFile(path, text, sha, msg) {
+  var body = { message: msg, content: b64(text), branch: cfg.branch };
+  if (sha) body.sha = sha;
+  return gh("contents/" + path, { method: "PUT", body: JSON.stringify(body) });
+}
+async function fileSha(path) {
+  var r = await gh("contents/" + path + "?ref=" + encodeURIComponent(cfg.branch));
+  if (r.status === 404) return null;
+  if (!r.ok) throw httpErr(r);
+  return (await r.json()).sha;
+}
+async function putFileSafe(path, text, sha, msg) {
+  var r = await putFile(path, text, sha, msg);
+  if (r.status === 409 || r.status === 422) { r = await putFile(path, text, await fileSha(path), msg); }
+  if (!r.ok) throw httpErr(r, "保存");
+  return (await r.json()).content.sha;
+}
+
+/* 教材ファイル：端末内（Cache Storage）に保存し、オフラインでも使う */
+var CFILES = ["meta", "terms", "abbr"];
+function ckey(f) { return new Request(location.origin + "/__sg-content/" + f + ".json"); }
+async function loadCached() {
+  if (!window.caches) return null;
+  var c = await caches.open("sg-content"), out = {};
+  for (var i = 0; i < CFILES.length; i++) {
+    var r = await c.match(ckey(CFILES[i]));
+    if (!r) return null;
+    out[CFILES[i]] = await r.json();
+  }
+  return out;
+}
+async function fetchContent() {
+  var c = await caches.open("sg-content"), changed = false;
+  for (var i = 0; i < CFILES.length; i++) {
+    var f = CFILES[i], old = await c.match(ckey(f)), et = old && old.headers.get("x-etag");
+    var r = await gh("contents/content/" + f + ".json?ref=" + encodeURIComponent(cfg.branch), { accept: RAW, headers: et ? { "If-None-Match": et } : null });
+    if (r.status === 304) continue;
+    if (!r.ok) throw httpErr(r, "教材 " + f + ".json の取得");
+    var txt = await r.text(); JSON.parse(txt);
+    await c.put(ckey(f), new Response(txt, { headers: { "content-type": "application/json", "x-etag": r.headers.get("etag") || "" } }));
+    changed = true;
+  }
+  return changed;
+}
+
+/* ---------- 学習記録 ----------
+   端末ごとに1ファイル（progress/<端末ID>.json）。各端末は自分のファイルだけを書き換え、
+   ほかの端末のファイルは読むだけ。表示する数字は全端末を合算する。
+   terms[id] = {s:解答回数, m:間違い回数, mt:最後に間違えた時刻, x:復習リストから外した時刻}
+   G = 復習リストを空にした時刻 */
+var DEV = LS.get("dev", null);
+if (!DEV) { DEV = { id: "d" + now().toString(36) + Math.random().toString(36).slice(2, 8), name: guessName() }; LS.set("dev", DEV); }
+function guessName() { var u = navigator.userAgent; return (EMB ? "スタンドアロン " : "") + (/iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows PC" : "この端末"); }
+var P = LS.get("prog", null) || { fmt: "sg-progress", v: 1, dev: DEV.id, name: DEV.name, u: 0, G: 0, legacy: [], terms: {} };
+var OTH = LS.get("oth", {});                 // 他端末: {端末ID: {sha, data}}
+var SY = LS.get("sync", { mySha: null, dirty: false, last: 0 });
+var MS = {}, MM = {};                        // 合算した解答回数・間違い回数
+function devs() { var a = [P]; Object.keys(OTH).forEach(function (k) { a.push(OTH[k].data); }); return a; }
+function clearTime(id, ds) { var x = 0; ds.forEach(function (d) { var r = d.terms[id]; if ((d.G || 0) > x) x = d.G; if (r && r.x > x) x = r.x; }); return x; }
+function recompute() {
+  var ds = devs(); MS = {}; MM = {};
+  TERMS.forEach(function (t) {
+    var id = t.id, s = 0, m = 0, x = clearTime(id, ds);
+    ds.forEach(function (d) { var r = d.terms[id]; if (!r) return; s += r.s || 0; if (r.m && r.mt > x) m += r.m; });
+    if (s) MS[id] = s; if (m) MM[id] = m;
+  });
+}
+function mine(id) { return P.terms[id] || (P.terms[id] = {}); }
+function addMiss(id) {
+  var r = mine(id), t = now();
+  if (!(r.mt > clearTime(id, devs()))) r.m = 0;
+  r.m = (r.m || 0) + 1; r.mt = t;
+}
+function rec(id, ok) { var r = mine(id); r.s = (r.s || 0) + 1; if (!ok) addMiss(id); touch(); }
+function clearMiss(id) { var r = mine(id); r.x = now(); r.m = 0; touch(); }
+function clearAllMiss() { P.G = now(); Object.keys(P.terms).forEach(function (k) { P.terms[k].m = 0; }); touch(); }
+function persist() { LS.set("prog", P); LS.set("sync", SY); }
+function touch() { P.u = now(); P.name = DEV.name; SY.dirty = true; persist(); recompute(); scheduleSync(); }
+
+/* ---------- 同期 ---------- */
+var syncing = false, syncT = null, syncErr = null;
+function canSync() { return !EMB && cfg.token && cfg.owner && navigator.onLine !== false; }
+function myPath() { return "progress/" + DEV.id + ".json"; }
+function showSync() {
+  var s = $("sync"); if (!s) return;
+  var cls = "sync", txt;
+  if (EMB) txt = "スタンドアロン版（同期なし）";
+  else if (!cfg.token) txt = "未接続";
+  else if (syncing) txt = "同期中…";
+  else if (navigator.onLine === false) { txt = "オフライン" + (SY.dirty ? "・未送信あり" : ""); cls += " warn"; }
+  else if (syncErr) { txt = "同期エラー"; cls += " err"; }
+  else if (SY.dirty) { txt = "未送信あり"; cls += " warn"; }
+  else { txt = "同期済 " + fmtTime(SY.last); cls += " ok"; }
+  s.className = cls; s.textContent = txt;
+}
+function scheduleSync() { showSync(); if (EMB) return; clearTimeout(syncT); syncT = setTimeout(sync, 8000); }
+async function pull() {
+  var r = await gh("contents/progress?ref=" + encodeURIComponent(cfg.branch)), list = [];
+  if (r.status !== 404) { if (!r.ok) throw httpErr(r, "記録の取得"); list = await r.json(); }
+  var found = {}, ownFound = false;
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i]; if (!/^[a-z0-9]+\.json$/.test(f.name)) continue;
+    var id = f.name.slice(0, -5);
+    if (id === DEV.id) { ownFound = true; SY.mySha = f.sha; continue; }
+    found[id] = 1;
+    if (OTH[id] && OTH[id].sha === f.sha) continue;
+    var rr = await gh("contents/" + f.path + "?ref=" + encodeURIComponent(cfg.branch), { accept: RAW });
+    if (!rr.ok) continue;
+    try { var d = JSON.parse(await rr.text()); if (d.fmt === "sg-progress" && d.terms) OTH[id] = { sha: f.sha, data: d }; } catch (e) { }
+  }
+  Object.keys(OTH).forEach(function (k) { if (!found[k]) delete OTH[k]; });
+  if (!ownFound) { SY.mySha = null; if (P.u) SY.dirty = true; }
+  LS.set("oth", OTH);
+}
+async function push() {
+  if (!SY.dirty) return;
+  var u = P.u;
+  SY.mySha = await putFileSafe(myPath(), JSON.stringify(P), SY.mySha, "記録: " + DEV.name);
+  if (P.u === u) SY.dirty = false;
+}
+async function sync() {
+  clearTimeout(syncT);
+  if (!canSync()) { showSync(); return; }
+  if (syncing) { scheduleSync(); return; }
+  syncing = true; showSync();
+  try { await pull(); await push(); SY.last = now(); syncErr = null; }
+  catch (e) { syncErr = e; }
+  finally { syncing = false; persist(); recompute(); showSync(); }
+  if (view === "home") home();
+  if (view === "settings" && $("syncmsg")) $("syncmsg").textContent = syncErr ? syncErr.message : "同期しました（" + fmtTime(SY.last) + "）";
+}
+document.addEventListener("visibilitychange", function () { if (document.hidden) { if (SY.dirty) sync(); } else if (now() - SY.last > 60000) sync(); });
+window.addEventListener("online", function () { sync(); });
+window.addEventListener("offline", showSync);
+setInterval(function () { if (!document.hidden) sync(); }, 300000);
+
+/* ---------- 記録のバックアップ・読み込み ---------- */
+function bundle() { return { fmt: "sg-progress-bundle", v: 1, exported: now(), devices: devs() }; }
+async function importProgress(text) {
+  var d = JSON.parse(text), list = d.fmt === "sg-progress-bundle" ? d.devices : d.fmt === "sg-progress" ? [d] : null;
+  if (!list) throw new Error("SG Studyの記録ファイルではありません");
+  var n = 0;
+  for (var i = 0; i < list.length; i++) {
+    var x = list[i];
+    if (!x || x.fmt !== "sg-progress" || !x.terms || !/^[a-z0-9]+$/.test(x.dev) || x.dev === DEV.id) continue;
+    if (OTH[x.dev] && (OTH[x.dev].data.u || 0) >= (x.u || 0)) continue;
+    var sha = null;
+    if (!EMB && cfg.token) sha = await putFileSafe("progress/" + x.dev + ".json", JSON.stringify(x), OTH[x.dev] ? OTH[x.dev].sha : null, "記録の読み込み: " + (x.name || x.dev));
+    OTH[x.dev] = { sha: sha, data: x }; n++;
+  }
+  LS.set("oth", OTH); recompute();
+  return n;
+}
+function download(name, text, type) {
+  var a = document.createElement("a"), url = URL.createObjectURL(new Blob([text], { type: type || "application/json" }));
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+}
+function stamp() { var d = new Date(); return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0"); }
+
+/* 旧版HTMLの引き継ぎコード（SGG1:…:END）。行番号は旧データの順＝固定IDの順 */
+function importLegacy(text) {
+  var code = String(text).replace(/\s/g, ""), r = /^SGG1:([0-9a-z.,]*):END$/.exec(code);
+  if (!r) return "コードを読み取れませんでした。「SGG1:」から最後の「:END」まで全部貼り付けてください。";
+  var h = 0; for (var i = 0; i < code.length; i++) h = (h * 31 + code.charCodeAt(i)) | 0;
+  P.legacy = P.legacy || [];
+  if (P.legacy.indexOf(h) >= 0) return "このコードはすでに読み込み済みです。";
+  var rows = r[1] ? r[1].split(",").map(function (x) { return x.split(".").map(function (n) { return parseInt(n, 36); }); }) : [];
+  if (!rows.every(function (x) { return x.length === 3 && TERMS[x[0]] && x[1] >= 0 && x[2] >= 0; })) return "コードの中身が正しくありません。";
+  rows.forEach(function (x) {
+    var id = TERMS[x[0]].id, rr = mine(id);
+    rr.s = (rr.s || 0) + x[1];
+    if (x[2]) { addMiss(id); rr.m += x[2] - 1; }
+  });
+  P.legacy.push(h); touch();
+  return "読み込みました（" + rows.length + "語分の記録）。";
+}
+
+/* ---------- スタンドアロン版（1ファイルのHTML）を作る ---------- */
+function assemble(html, css, js, emb) {
+  var data = JSON.stringify(emb).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  return html
+    .replace(/<link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n?/g, "")
+    .replace('<link rel="stylesheet" href="style.css">', function () { return "<style>\n" + css + "\n</style>"; })
+    .replace('<script src="app.js"></' + 'script>', function () { return "<script>window.SG_EMBED=" + data + ";</" + "script>\n<script>\n" + js + "\n</" + "script>"; });
+}
+async function buildOffline() {
+  async function get(p) { var r = await fetch(p, { cache: "no-cache" }); if (!r.ok) throw new Error(p + " を読み込めません"); return r.text(); }
+  var c = EMB ? EMB.content : await loadCached();
+  if (!c) throw new Error("教材データがまだ端末にありません");
+  return assemble(await get("index.html"), await get("style.css"), await get("app.js"), { built: now(), version: APP_VERSION, content: c, progress: bundle() });
+}
+
+/* ---------- 出題条件 ---------- */
+var view = "home", tab = "n", F, size = LS.get("size", "10"), list, idx, right, wrong, mode, done;
+function initFilters() {
+  F = LS.get("filters", null) || { n: { ch: {}, imp: { 2: true, 1: true, 0: true }, unseen: false }, r: { ch: {}, imp: { 2: true, 1: true, 0: true }, min: 1 }, v: { ch: {}, imp: { 2: true, 1: true, 0: true }, range: "all", min: 1 } };
+  Object.keys(CH).forEach(function (k) { ["n", "r", "v"].forEach(function (t) { if (!(k in F[t].ch)) F[t].ch[k] = true; }); });
+}
+function saveF() { LS.set("filters", F); }
+function pool(t) {
+  var f = F[t];
+  return TERMS.filter(function (q) {
+    if (!f.ch[q.ch] || !f.imp[q.imp]) return false;
+    if (t === "n") return !f.unseen || !MS[q.id];
+    if (t === "v") return f.range === "all" || (f.range === "unseen" ? !MS[q.id] : (MM[q.id] || 0) >= f.min);
+    return (MM[q.id] || 0) >= f.min;
+  });
+}
+
+/* ---------- メニュー ---------- */
+function home() {
+  if (VP) { stopSpeech(); VP = null; }
+  view = "home";
+  $("no").textContent = "メニュー（全" + TERMS.length + "語）"; $("sc").textContent = "";
+  var f = F[tab], nm = Object.keys(MM).length;
+  var h = '<div class="tabs"><button class="tab' + (tab === "n" ? " on" : "") + '" data-t="n">通常モード</button><button class="tab' + (tab === "r" ? " on" : "") + '" data-t="r">復習（' + nm + '語）</button><button class="tab' + (tab === "v" ? " on" : "") + '" data-t="v">音声モード</button></div>';
+  h += '<h2>章</h2>';
+  Object.keys(CH).forEach(function (k) {
+    var a = TERMS.filter(function (q) { return String(q.ch) === k; }), s = a.filter(function (q) { return MS[q.id]; }).length, m = a.filter(function (q) { return MM[q.id]; }).length;
+    h += '<label class="row"><input type="checkbox" data-k="' + esc(k) + '"' + (f.ch[k] ? " checked" : "") + '>' + esc(CH[k]) + ' <span>' + a.length + '語・解答済 ' + s + (m ? '・要復習 ' + m : '') + '</span></label>';
+  });
+  h += '<button class="btn alt" id="all">章をすべて選ぶ／外す</button>';
+  h += '<h2>重要度</h2><div class="chips">';
+  [2, 1, 0].forEach(function (v) { h += '<label><input type="checkbox" data-i="' + v + '"' + (f.imp[v] ? " checked" : "") + '>' + IMPS[v] + ' <span class="src">' + TERMS.filter(function (q) { return q.imp === v; }).length + '語</span></label>'; });
+  h += '</div>';
+  if (tab === "v") {
+    h += '<h2>聞く範囲</h2><p class="row"><select id="range"><option value="all">すべて</option><option value="unseen">まだ解答していない用語</option><option value="miss">間違えた用語（復習リスト）</option></select> <select id="min"><option value="1">1回以上</option><option value="2">2回以上</option><option value="3">3回以上</option></select></p>';
+    h += '<h2>音声の種類</h2><label class="row"><input type="radio" name="kind" value="recall"' + (V.kind === "recall" ? " checked" : "") + '>思い出し型：概要 → 考える間 → 答え（用語）</label><label class="row"><input type="radio" name="kind" value="flow"' + (V.kind === "flow" ? " checked" : "") + '>聞き流し：用語 → 概要</label>';
+    h += '<h2>読み上げの設定</h2><p class="row">速さ <select id="rate"><option value="0.8">ゆっくり</option><option value="1">ふつう</option><option value="1.2">やや速い</option><option value="1.5">速い</option></select>　考える間 <select id="gap"><option value="3">3秒</option><option value="4">4秒</option><option value="6">6秒</option><option value="8">8秒</option></select></p>';
+    h += '<p class="row">繰り返し <select id="rep"><option value="1">1回</option><option value="2">2回</option></select>　順番 <select id="order"><option value="rand">ランダム</option><option value="seq">章・節の順</option></select>　件数 <select id="num"><option value="10">10語</option><option value="20">20語</option><option value="50">50語</option><option value="0">全部</option></select></p>';
+    h += '<p class="row">声 <select id="voice"><option value="">端末の標準</option></select></p>';
+    h += '<p class="count" id="cnt"></p><button class="btn" id="go">再生する</button>';
+    h += '<p class="note">端末のブラウザの読み上げ機能を使います。声の質は端末によって違います。画面を消したりほかのアプリに切り替えたりすると、止まることがあります。思い出し型では、思い出せなかった用語を復習リストに入れられます。</p>';
+  } else if (tab === "n") h += '<h2>出題する問題</h2><label class="row"><input type="checkbox" id="unseen"' + (f.unseen ? " checked" : "") + '>まだ解答していない問題だけ出す</label>';
+  else h += '<h2>間違えた回数</h2><p class="row"><select id="min"><option value="1">1回以上</option><option value="2">2回以上</option><option value="3">3回以上</option></select></p>';
+  if (tab !== "v") {
+    h += '<p class="row">1回の問題数 <select id="size"><option value="5">5問</option><option value="10">10問</option><option value="20">20問</option></select></p>';
+    h += '<p class="count" id="cnt"></p><button class="btn" id="go">始める</button>';
+    h += '<p class="note">' + (tab === "n" ? '「まだ解答していない問題だけ」を外したときも、解いた回数が少ない用語から優先して出題します。' : '1回でも間違えた用語が入ります（「わからない」も含む）。間違えた回数が多い用語から優先して出題します。解説画面の「覚えたので外す」で復習リストから外せます。') + '</p>';
+  }
+  h += '<p class="note">' + (EMB ? '記録はこのブラウザに保存されます。オンライン版と合わせるには「設定」の書き出し・読み込みを使います。' : '記録は自動でGitHubに保存され、ほかの端末と同期します。') + '</p>';
+  if (nm) h += '<button class="btn alt" id="clr">復習リストを空にする</button>';
+  $("box").innerHTML = h;
+  $("box").querySelectorAll(".tab").forEach(function (b) { b.onclick = function () { tab = b.dataset.t; home(); }; });
+  var cbs = $("box").querySelectorAll("input[data-k]");
+  cbs.forEach(function (c) { c.onchange = function () { f.ch[c.dataset.k] = c.checked; saveF(); cnt(); }; });
+  $("box").querySelectorAll("input[data-i]").forEach(function (c) { c.onchange = function () { f.imp[c.dataset.i] = c.checked; saveF(); cnt(); }; });
+  $("all").onclick = function () { var on = ![].every.call(cbs, function (c) { return c.checked; }); cbs.forEach(function (c) { c.checked = on; f.ch[c.dataset.k] = on; }); saveF(); cnt(); };
+  if ($("unseen")) $("unseen").onchange = function () { f.unseen = this.checked; saveF(); cnt(); };
+  if ($("min")) { $("min").value = f.min; $("min").onchange = function () { f.min = +this.value; saveF(); cnt(); }; }
+  if ($("size")) { $("size").value = size; $("size").onchange = function () { size = this.value; LS.set("size", size); }; }
+  $("go").onclick = function () { tab === "v" ? startVoice() : start(tab === "r"); };
+  if (tab === "v") {
+    var minSync = function () { $("min").style.display = f.range === "miss" ? "" : "none"; };
+    $("range").value = f.range; $("range").onchange = function () { f.range = this.value; saveF(); minSync(); cnt(); }; minSync();
+    $("box").querySelectorAll("input[name=kind]").forEach(function (r) { r.onchange = function () { V.kind = r.value; saveV(); }; });
+    ["rate", "gap", "rep", "order", "num"].forEach(function (k) { $(k).value = String(V[k]); $(k).onchange = function () { V[k] = k === "order" || k === "num" ? this.value : +this.value; saveV(); }; });
+    fillVoices(); $("voice").onchange = function () { V.voice = this.value; saveV(); };
+    if (!window.speechSynthesis) { $("go").disabled = true; $("cnt").textContent = "このブラウザは読み上げに対応していません。"; return; }
+  }
+  if (nm) { var armed = false; $("clr").onclick = function () { if (!armed) { armed = true; this.textContent = "もう一度押すと空にします"; return; } clearAllMiss(); home(); }; }
+  cnt();
+}
+function cnt() { if (tab === "v" && !window.speechSynthesis) return; var n = pool(tab).length; $("cnt").textContent = tab === "v" ? "条件に合う用語：" + n + "語" : "条件に合う問題：" + n + "問"; $("go").disabled = !n; }
+
+/* ---------- 4択クイズ ---------- */
+function start(review) {
+  mode = review;
+  var p = shuf(pool(review ? "r" : "n"));
+  p.sort(review ? function (a, b) { return (MM[b.id] || 0) - (MM[a.id] || 0); } : function (a, b) { return (MS[a.id] || 0) - (MS[b.id] || 0); });
+  if (!p.length) return;
+  list = shuf(p.slice(0, +size)); idx = 0; right = 0; wrong = []; show();
+}
+function choices(q) {
+  var out = [q];
+  function add(a) { shuf(a).forEach(function (x) { if (out.length < 4 && out.every(function (o) { return o.term !== x.term; })) out.push(x); }); }
+  add(TERMS.filter(function (x) { return x.sec === q.sec; }));
+  add(TERMS.filter(function (x) { return x.ch === q.ch; }));
+  add(TERMS);
+  return shuf(out);
+}
+function show() {
+  view = "quiz";
+  var q = list[idx], opts = choices(q); done = false;
+  $("no").textContent = (mode ? "復習 " : "") + "問 " + (idx + 1) + " / " + list.length; $("sc").textContent = "正解 " + right;
+  var h = '<p class="ch">' + place(q) + (MM[q.id] ? "（これまでの間違い " + MM[q.id] + "回）" : "") + '</p><p class="q">次の説明に当てはまる用語は？<br>' + esc(q.cloze || q.mean) + '</p>';
+  opts.forEach(function (o, i) { h += '<button class="opt" data-i="' + i + '">' + (i + 1) + '. ' + esc(o.term) + '</button>'; });
+  h += '<div id="fb"><button class="btn alt" id="idk">わからない</button></div><button class="btn alt" id="quit">メニューへ</button>';
+  $("box").innerHTML = h;
+  $("box").querySelectorAll(".opt").forEach(function (b) { b.onclick = function () { answer(q, opts, +b.dataset.i); }; });
+  $("idk").onclick = function () { answer(q, opts, -1); }; $("quit").onclick = home;
+  scrollTo(0, 0);
+}
+function answer(q, opts, i) {
+  if (done) return; done = true;
+  var ok = i >= 0 && opts[i] === q;
+  rec(q.id, ok);
+  if (ok) right++; else wrong.push(q);
+  $("sc").textContent = "正解 " + right;
+  $("box").querySelectorAll(".opt").forEach(function (b, k) { b.disabled = true; if (opts[k] === q) b.classList.add("ok"); else if (k === i) b.classList.add("ng"); });
+  var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　答え：' + esc(q.term) + '</p>';
+  h += '<div class="box"><p><b>キーワード：</b>' + esc(q.key) + '</p><p><b>意味：</b>' + esc(q.mean) + '</p><p><b>分類：</b>' + place(q) + '</p><p><b>重要度：</b>' + (q.imp ? star(q) : '無印') + '</p><p><b>出典：</b>' + esc(bookLong(q.book)) + '</p></div>';
+  h += '<h2>ほかの選択肢との違い</h2><div class="box"><dl>';
+  opts.forEach(function (o) { if (o !== q) h += '<dt>' + star(o) + esc(o.term) + '</dt><dd><b>' + esc(o.key) + '</b>。' + esc(o.mean) + '<br><span class="src">出典：' + SRCS[o.book] + '</span></dd>'; });
+  h += '</dl></div>';
+  var a = abbrs(opts.map(function (o) { return o.term + " " + o.key + " " + o.mean; }).join(" "));
+  if (a.length) { h += '<h2>略語の正式な書き方</h2><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div>'; }
+  h += '<button class="btn" id="next">' + (idx + 1 < list.length ? "次の問題" : "結果を見る") + '</button>';
+  if (MM[q.id]) h += '<button class="btn alt" id="drop">覚えたので復習リストから外す</button>';
+  $("fb").innerHTML = h;
+  $("next").onclick = function () { idx++; idx < list.length ? show() : result(); };
+  if ($("drop")) $("drop").onclick = function () { clearMiss(q.id); this.disabled = true; this.textContent = "外しました"; };
+}
+function result() {
+  view = "result";
+  $("no").textContent = "結果"; $("sc").textContent = "";
+  var h = '<p class="score">' + right + ' / ' + list.length + '</p><p>正答率 ' + Math.round(right / list.length * 100) + '%</p>';
+  if (wrong.length) { h += '<h2>今回間違えた用語</h2><dl>'; wrong.forEach(function (q) { h += '<dt>' + star(q) + esc(q.term) + '</dt><dd>' + esc(q.key) + '</dd>'; }); h += '</dl>'; }
+  h += '<button class="btn" id="again">同じ条件で続ける</button><button class="btn alt" id="home">メニューへ</button>';
+  $("box").innerHTML = h;
+  $("again").onclick = function () { pool(mode ? "r" : "n").length ? start(mode) : home(); }; $("home").onclick = home;
+  scrollTo(0, 0);
+}
+document.addEventListener("keydown", function (e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  if (VP && $("vp")) { if (e.key === " ") { e.preventDefault(); $("vp").click(); } else if (e.key === "ArrowRight") $("vnext").click(); else if (e.key === "ArrowLeft" && !$("vprev").disabled) $("vprev").click(); return; }
+  if (view !== "quiz") return;
+  var b = $("box").querySelectorAll(".opt")[+e.key - 1];
+  if (b && !b.disabled) b.click();
+});
+
+/* ---------- 音声モード ---------- */
+var V = LS.get("voice", { kind: "recall", rate: 1, gap: 4, rep: 1, order: "rand", num: "20", voice: "" });
+function saveV() { LS.set("voice", V); }
+function jaVoices() { return window.speechSynthesis ? speechSynthesis.getVoices().filter(function (v) { return /^ja/i.test(v.lang); }) : []; }
+function fillVoices() {
+  var sel = $("voice"); if (!sel) return;
+  var vs = jaVoices(); sel.innerHTML = '<option value="">端末の標準</option>' + vs.map(function (v) { return '<option value="' + esc(v.name) + '">' + esc(v.name) + '</option>'; }).join("");
+  sel.value = vs.some(function (v) { return v.name === V.voice; }) ? V.voice : "";
+}
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = fillVoices;
+var VP = null;
+function pickVoice() { var vs = jaVoices(); return vs.filter(function (v) { return v.name === V.voice; })[0] || vs.filter(function (v) { return /Kyoko|O-ren|Otoya|Nanami|Haruka|Google/.test(v.name); })[0] || vs[0] || null; }
+function sayOne(text, tok) {
+  return new Promise(function (res) {
+    if (!VP || tok !== VP.tok || !text) return res();
+    var u = new SpeechSynthesisUtterance(text), v = pickVoice(), fin = false, end = function () { if (!fin) { fin = true; clearTimeout(t); res(); } };
+    u.lang = "ja-JP"; if (v) u.voice = v; u.rate = V.rate; u.onend = end; u.onerror = end;
+    var t = setTimeout(end, 4000 + text.length * 260 / V.rate);
+    try { speechSynthesis.speak(u); } catch (e) { end(); }
+  });
+}
+function say(text, tok) {
+  var parts = String(text).replace(/〇〇/g, "なになに").split(/(?<=[。！？])/).filter(function (x) { return x.trim(); }), p = Promise.resolve();
+  parts.forEach(function (x) { p = p.then(function () { return sayOne(x, tok); }); }); return p;
+}
+function wait(ms) { return new Promise(function (res) { var t = setTimeout(res, ms); if (VP) VP.timers.push(t); }); }
+function spoken(q) { var a = abbrs(q.term); return q.term + (a.length ? "。" + a.map(function (k) { return AB[k].replace(/（[^）]*）/g, ""); }).join("。") : ""); }
+function startVoice() {
+  var p = pool("v"); if (!p.length) return;
+  p = V.order === "seq" ? p.slice().sort(function (a, b) { return a.id < b.id ? -1 : 1; }) : shuf(p);
+  if (+V.num) p = p.slice(0, +V.num);
+  VP = { list: p, i: 0, tok: 0, timers: [], paused: false, forgot: 0, marked: -1 };
+  view = "voice";
+  speechSynthesis.cancel();
+  playItem();
+}
+function stopSpeech() { if (!VP) return; VP.tok++; VP.timers.forEach(clearTimeout); VP.timers = []; speechSynthesis.cancel(); }
+function vRender(stage) {
+  var q = VP.list[VP.i], recall = V.kind === "recall", showAns = !recall || stage >= 2;
+  $("no").textContent = "音声 " + (VP.i + 1) + " / " + VP.list.length; $("sc").textContent = recall ? "思い出せなかった " + VP.forgot : "";
+  var h = '<p class="ch">' + place(q) + '</p>';
+  if (recall) {
+    h += '<p class="q">' + esc(q.cloze || q.mean) + '</p>';
+    h += '<p class="res ' + (showAns ? 'ok">答え：' + star(q) + esc(q.term) : '">' + (stage === 1 ? '思い出してください…' : '読み上げ中…')) + '</p>';
+  } else {
+    h += '<p class="q">' + star(q) + esc(q.term) + '</p><div class="box"><p>' + esc(q.mean) + '</p></div>';
+  }
+  h += '<div><button class="btn" id="vp">' + (VP.paused ? "再開" : "一時停止") + '</button><button class="btn alt" id="vprev"' + (VP.i ? '' : ' disabled') + '>前へ</button><button class="btn alt" id="vnext">次へ</button></div>';
+  if (recall) h += '<button class="btn alt" id="vmiss"' + (VP.marked === VP.i ? ' disabled' : '') + '>' + (VP.marked === VP.i ? '復習リストに入れました' : '思い出せなかった（復習リストへ）') + '</button>';
+  h += '<button class="btn alt" id="vq">終了してメニューへ</button><p class="note">スペースキーで一時停止／再開、左右の矢印キーで前・次へ。</p>';
+  $("box").innerHTML = h;
+  $("vp").onclick = function () { if (VP.paused) { VP.paused = false; playItem(); } else { VP.paused = true; stopSpeech(); vRender(stage); } };
+  $("vprev").onclick = function () { go(-1); }; $("vnext").onclick = function () { go(1); };
+  $("vq").onclick = function () { stopSpeech(); VP = null; home(); };
+  if ($("vmiss")) $("vmiss").onclick = function () { if (VP.marked === VP.i) return; addMiss(q.id); touch(); VP.marked = VP.i; VP.forgot++; vRender(stage); };
+}
+function go(d) { stopSpeech(); VP.i = Math.max(0, Math.min(VP.list.length - 1, VP.i + d)); VP.marked = -1; VP.paused = false; playItem(); }
+function playItem() {
+  stopSpeech(); var tok = VP.tok, q = VP.list[VP.i], n = 0;
+  function alive() { return VP && tok === VP.tok; }
+  function once() {
+    if (V.kind === "recall") {
+      vRender(0);
+      return say(q.cloze || q.mean, tok).then(function () { if (!alive()) return; vRender(1); return wait(V.gap * 1000); }).then(function () { if (!alive()) return; vRender(2); return say(spoken(q), tok); });
+    }
+    vRender(0);
+    return say(spoken(q), tok).then(function () { return wait(500); }).then(function () { return say(q.mean, tok); });
+  }
+  function loop() { return once().then(function () { if (!alive()) return; n++; if (n < V.rep) return wait(1000).then(loop); }); }
+  loop().then(function () { return wait(1500); }).then(function () {
+    if (!alive()) return;
+    if (VP.i + 1 < VP.list.length) { VP.i++; VP.marked = -1; playItem(); }
+    else {
+      $("no").textContent = "音声 おわり";
+      $("box").innerHTML = '<p class="score">' + VP.list.length + '語 聞きました</p>' + (V.kind === "recall" ? '<p>思い出せなかった用語：' + VP.forgot + '語（復習リストに入れました）</p>' : '') + '<button class="btn" id="again">もう一度最初から</button><button class="btn alt" id="home">メニューへ</button>';
+      $("again").onclick = function () { VP.i = 0; VP.forgot = 0; playItem(); }; $("home").onclick = function () { VP = null; home(); };
+    }
+  });
+}
+
+/* ---------- 初回設定（GitHub接続） ---------- */
+function setup(msg) {
+  view = "setup";
+  $("no").textContent = "はじめての設定"; $("sc").textContent = "";
+  var h = '<p>教材データと学習記録は、あなたの<b>非公開リポジトリ</b>に保存します。この端末からそこを読み書きするために、GitHubの「アクセス用の鍵（トークン）」を1回だけ入力してください。</p>';
+  h += '<h2>トークンの作り方</h2><ol class="steps">';
+  h += '<li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHubのトークン作成画面</a>を開く（GitHubにログイン）</li>';
+  h += '<li><b>Token name</b>：<code>SG Study</code>（端末名を付けてもよい）</li>';
+  h += '<li><b>Expiration</b>：長めの期限を選ぶ（切れたら作り直して入れ直します）</li>';
+  h += '<li><b>Repository access</b>：<b>Only select repositories</b> → <code>' + esc(cfg.repo || "sg-study-data") + '</code> だけを選ぶ</li>';
+  h += '<li><b>Permissions</b> → Repository permissions → <b>Contents</b> を <b>Read and write</b> にする（ほかは触らない）</li>';
+  h += '<li>一番下の <b>Generate token</b> を押し、表示された <code>github_pat_…</code> をコピー</li></ol>';
+  h += '<h2>接続先</h2>';
+  h += '<label class="f" for="owner">GitHubのユーザー名</label><input type="text" id="owner" autocomplete="username" autocapitalize="off" spellcheck="false" value="' + esc(cfg.owner) + '">';
+  h += '<label class="f" for="repo">データ用リポジトリ名</label><input type="text" id="repo" autocapitalize="off" spellcheck="false" value="' + esc(cfg.repo) + '">';
+  h += '<label class="f" for="tok">トークン</label><input type="password" id="tok" autocomplete="off" spellcheck="false" placeholder="github_pat_…">';
+  h += '<button class="btn" id="conn">接続して始める</button><p class="note" id="msg" role="status">' + esc(msg || "") + '</p>';
+  h += '<p class="note">トークンはこの端末のブラウザの中だけに保存され、GitHub以外には送りません。このトークンでできるのは、選んだ1つのリポジトリのファイルの読み書きだけです。端末をなくしたときは、GitHubの設定画面でこのトークンを削除してください。</p>';
+  $("box").innerHTML = h;
+  $("conn").onclick = connect;
+}
+async function connect() {
+  var owner = $("owner").value.trim(), repo = $("repo").value.trim(), tok = $("tok").value.trim();
+  var old = { owner: cfg.owner, repo: cfg.repo, token: cfg.token };
+  if (!owner || !repo || (!tok && !cfg.token)) { $("msg").textContent = "3つとも入力してください。"; return; }
+  cfg.owner = owner; cfg.repo = repo; if (tok) cfg.token = tok;
+  $("msg").textContent = "接続を確認しています…"; $("conn").disabled = true;
+  try {
+    var r = await gh("");
+    if (!r.ok) throw httpErr(r, "リポジトリの確認");
+    var info = await r.json();
+    if (info.permissions && !info.permissions.push) throw new Error("このトークンには書き込み権限がありません（Contents を Read and write に）");
+    cfg.branch = info.default_branch || "main";
+    await fetchContent();
+    saveCfg();
+    applyContent(await loadCached()); recompute(); home(); toast("接続しました"); sync();
+  } catch (e) {
+    cfg.owner = old.owner; cfg.repo = old.repo; cfg.token = old.token;
+    $("msg").textContent = e.message || String(e); $("conn").disabled = false;
+  }
+}
+
+/* ---------- 設定 ---------- */
+function settings() {
+  if (VP) { stopSpeech(); VP = null; }
+  if (!META) { setup(); return; }
+  view = "settings";
+  $("no").textContent = "設定・データ管理"; $("sc").textContent = "";
+  var h = '';
+  if (EMB) {
+    h += '<p>これは<b>スタンドアロン版</b>です。ネットに接続せずに動き、記録はこのブラウザの中に保存されます。</p><p class="note">データの作成日時：' + fmtTime(EMB.built) + '（アプリ ' + esc(EMB.version || "") + '）</p>';
+  } else {
+    h += '<h2>同期</h2><p>状態：<span id="st"></span></p><button class="btn" id="syncnow">今すぐ同期</button><p class="note" id="syncmsg" role="status"></p>';
+  }
+  h += '<h2>この端末の名前</h2><input type="text" id="dname" value="' + esc(DEV.name) + '"><button class="btn alt" id="dsave">名前を保存</button>';
+  h += '<h2>記録のある端末</h2><table class="dev">';
+  devs().forEach(function (d) { var n = Object.keys(d.terms).reduce(function (a, k) { return a + (d.terms[k].s || 0); }, 0); h += '<tr><td>' + esc(d.dev === DEV.id ? DEV.name + "（この端末）" : d.name || d.dev) + '</td><td>解答 ' + n + '回</td><td>' + fmtTime(d.u) + '</td></tr>'; });
+  h += '</table>';
+  if (!EMB) {
+    h += '<h2>教材データ</h2><p>' + TERMS.length + '語を端末に保存済み。起動するたびにGitHubの最新版を確認します。</p><button class="btn alt" id="cupd">教材を今すぐ更新</button><p class="note" id="cmsg" role="status"></p>';
+    h += '<h2>GitHubとの接続</h2><p class="note">接続先：' + esc(cfg.owner) + ' / ' + esc(cfg.repo) + '（' + esc(cfg.branch) + '）</p><button class="btn alt" id="reconf">接続先・トークンを変更する</button>';
+  }
+  h += '<h2>スタンドアロン版（オフライン用の1ファイル）</h2><p class="note">アプリと教材、今の記録を1つのHTMLファイルにまとめます。PCに保存してダブルクリックすると、ネット接続なしで動きます。</p>';
+  h += '<button class="btn alt" id="offdl">作成してダウンロード</button>' + (EMB ? '' : '<button class="btn alt" id="offgh">作成してGitHubにも保存</button>') + '<p class="note" id="omsg" role="status"></p>';
+  h += '<h2>記録のバックアップ</h2><p class="note">全端末の記録を1つのファイルに書き出します。スタンドアロン版とオンライン版の間で記録を移すときにも使います。読み込むと、端末ごとに新しいほうの記録で合わせます（同じファイルを何度読み込んでも二重には数えません）。</p>';
+  h += '<button class="btn alt" id="pexp">記録を書き出す</button><label class="btn alt" style="display:inline-block">記録ファイルを読み込む<input type="file" id="pimp" accept=".json,application/json" multiple hidden></label><p class="note" id="pmsg" role="status"></p>';
+  h += '<h2>旧版HTMLからの引き継ぎ</h2><p class="note">旧版（用語集4択クイズ）の「記録を書き出す」で出したコードを貼り付けます。1回だけ読み込めば十分です。</p><textarea id="code" rows="3" placeholder="SGG1:…:END" aria-label="旧版の引き継ぎコード"></textarea><button class="btn alt" id="limp">読み込む</button><p class="note" id="lmsg" role="status"></p>';
+  h += '<p class="note">SG Study ' + APP_VERSION + '</p><button class="btn" id="back">メニューへ戻る</button>';
+  $("box").innerHTML = h;
+  function st() { if ($("st")) $("st").textContent = $("sync").textContent; }
+  st();
+  if ($("syncnow")) $("syncnow").onclick = function () { $("syncmsg").textContent = "同期しています…"; sync().then(st); };
+  $("dsave").onclick = function () { var v = $("dname").value.trim(); if (!v) return; DEV.name = v; LS.set("dev", DEV); touch(); toast("保存しました"); };
+  if ($("cupd")) $("cupd").onclick = async function () {
+    $("cmsg").textContent = "確認しています…";
+    try { var ch = await fetchContent(); if (ch) { applyContent(await loadCached()); recompute(); } $("cmsg").textContent = ch ? "新しい教材を取り込みました（" + TERMS.length + "語）" : "最新です"; }
+    catch (e) { $("cmsg").textContent = e.message; }
+  };
+  if ($("reconf")) $("reconf").onclick = function () { setup(); };
+  $("offdl").onclick = async function () {
+    $("omsg").textContent = "作成しています…";
+    try { download("SG-Study-offline-" + stamp() + ".html", await buildOffline(), "text/html"); $("omsg").textContent = "ダウンロードしました。PCに保存して、ブラウザで開いてください。"; }
+    catch (e) { $("omsg").textContent = e.message; }
+  };
+  if ($("offgh")) $("offgh").onclick = async function () {
+    $("omsg").textContent = "作成してGitHubに保存しています…";
+    try { var path = "dist/SG-Study-offline.html"; await putFileSafe(path, await buildOffline(), await fileSha(path), "スタンドアロン版を更新"); $("omsg").textContent = "保存しました（データ用リポジトリの " + path + "）。"; }
+    catch (e) { $("omsg").textContent = e.message; }
+  };
+  $("pexp").onclick = function () { download("SG-Study-progress-" + stamp() + ".json", JSON.stringify(bundle())); $("pmsg").textContent = "書き出しました。"; };
+  $("pimp").onchange = async function () {
+    var fs = [].slice.call(this.files), n = 0; this.value = "";
+    $("pmsg").textContent = "読み込んでいます…";
+    try { for (var i = 0; i < fs.length; i++) n += await importProgress(await fs[i].text()); $("pmsg").textContent = n ? n + "台分の記録を取り込みました。" : "新しい記録はありませんでした。"; }
+    catch (e) { $("pmsg").textContent = "読み込めませんでした：" + e.message; }
+  };
+  $("limp").onclick = function () { $("lmsg").textContent = importLegacy($("code").value); };
+  $("back").onclick = home;
+  scrollTo(0, 0);
+}
+
+/* ---------- 起動 ---------- */
+$("gear").onclick = settings;
+$("logo").onclick = function () { if (META) home(); };
+function fatal(msg) {
+  view = "error"; $("no").textContent = "";
+  $("box").innerHTML = '<p class="err">' + esc(msg) + '</p><button class="btn" id="retry">もう一度試す</button><button class="btn alt" id="reconf">接続設定を開く</button>';
+  $("retry").onclick = function () { location.reload(); }; $("reconf").onclick = function () { setup(); };
+}
+async function boot() {
+  if (EMB) {
+    applyContent(EMB.content);
+    if (EMB.progress) { try { await importProgress(JSON.stringify(EMB.progress)); } catch (e) { } }
+    recompute(); home(); showSync(); return;
+  }
+  if ("serviceWorker" in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register("sw.js").catch(function () { });
+  if (!cfg.token || !cfg.owner) { showSync(); setup(); return; }
+  var c = null; try { c = await loadCached(); } catch (e) { }
+  if (c) {
+    applyContent(c); recompute(); home(); showSync();
+    if (canSync()) { try { if (await fetchContent()) { applyContent(await loadCached()); recompute(); if (view === "home") home(); toast("教材データを更新しました"); } } catch (e) { } }
+    sync(); return;
+  }
+  showSync();
+  try { await fetchContent(); applyContent(await loadCached()); recompute(); home(); sync(); }
+  catch (e) { fatal((navigator.onLine === false ? "はじめて使うときはインターネット接続が必要です。" : "") + (e.message || e)); }
+}
+boot();
