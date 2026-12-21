@@ -14,6 +14,8 @@ const json = (p) => JSON.parse(read(p));
 const content = { meta: json(path.join(data, "content/meta.json")), terms: json(path.join(data, "content/terms.json")), abbr: json(path.join(data, "content/abbr.json")) };
 const exPath = path.join(data, "content/explain.json");
 content.explain = fs.existsSync(exPath) ? json(exPath) : { version: 0, items: {} };
+const qaPath = path.join(data, "content/qa.json");
+content.qa = fs.existsSync(qaPath) ? json(qaPath) : { version: 0, items: [] };
 const pdir = path.join(data, "progress");
 const devices = fs.existsSync(pdir) ? fs.readdirSync(pdir).filter((f) => /^[a-z0-9]+\.json$/.test(f)).map((f) => json(path.join(pdir, f))).filter((d) => d.fmt === "sg-progress") : [];
 const version = (read(path.join(app, "app.js")).match(/APP_VERSION = "([^"]+)"/) || [])[1];
@@ -27,4 +29,4 @@ const html = read(path.join(app, "index.html"))
   .replace('<script src="app.js"></script>', () => "<script>window.SG_EMBED=" + dataJs + ";</script>\n<script>\n" + read(path.join(app, "app.js")) + "\n</script>");
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, html);
-console.log(`作成しました: ${out}（${content.terms.length}語、解説 ${Object.keys(content.explain.items).length}語、記録 ${devices.length}台分、${Math.round(html.length / 1024)}KB）`);
+console.log(`作成しました: ${out}（${content.terms.length}語、解説 ${Object.keys(content.explain.items).length}語、科目A ${content.qa.items.length}問、記録 ${devices.length}台分、${Math.round(html.length / 1024)}KB）`);

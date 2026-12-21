@@ -117,3 +117,7 @@ details{margin-top:8px;font-size:.88rem}summary{cursor:pointer;color:var(--acc)}
 textarea.memo{font:15px/1.6 inherit;font-family:inherit;background:var(--card)}
 .box.memo{border-left:4px solid var(--star)}
 .fmts label{white-space:nowrap}
+/* 科目A演習 */
+.q.kq{font-weight:600;font-size:1rem;line-height:1.8}
+.okm{color:var(--ok);font-size:.8rem}.ngm{color:var(--ng);font-size:.8rem}
+.ask{margin-top:14px;padding-top:4px;border-top:1px dashed var(--line)}.ask .btn{margin-top:8px}
