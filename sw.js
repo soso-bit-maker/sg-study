@@ -1,5 +1,5 @@
 /* オフライン用：アプリ本体を端末に保存し、ネットがなくても起動できるようにする */
-var CACHE = "sg-shell-v1.0.1";
+var CACHE = "sg-shell-v1.0.2";
 var SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener("activate", function (e) {

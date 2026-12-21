@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.0.1";
+var APP_VERSION = "1.0.2";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -493,8 +493,9 @@ function setup(msg) {
   h += '<h2>接続先</h2>';
   h += '<label class="f" for="owner">GitHubのユーザー名</label><input type="text" id="owner" autocomplete="username" autocapitalize="off" spellcheck="false" value="' + esc(cfg.owner) + '">';
   h += '<label class="f" for="repo">データ用リポジトリ名</label><input type="text" id="repo" autocapitalize="off" spellcheck="false" value="' + esc(cfg.repo) + '">';
-  h += '<label class="f" for="tok">トークン</label><input type="password" id="tok" autocomplete="off" spellcheck="false" placeholder="github_pat_…">';
+  h += '<label class="f" for="tok">トークン</label><input type="text" id="tok" name="sg-token" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="github_pat_…">';
   h += '<button class="btn" id="conn">接続して始める</button><p class="note" id="msg" role="status">' + esc(msg || "") + '</p>';
+  h += '<p class="note">アプリの版：' + APP_VERSION + '</p>';
   h += '<p class="note">トークンはこの端末のブラウザの中だけに保存され、GitHub以外には送りません。このトークンでできるのは、選んだ1つのリポジトリのファイルの読み書きだけです。端末をなくしたときは、GitHubの設定画面でこのトークンを削除してください。</p>';
   $("box").innerHTML = h;
   $("conn").onclick = connect;
