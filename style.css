@@ -121,3 +121,19 @@ textarea.memo{font:15px/1.6 inherit;font-family:inherit;background:var(--card)}
 .q.kq{font-weight:600;font-size:1rem;line-height:1.8}
 .okm{color:var(--ok);font-size:.8rem}.ngm{color:var(--ng);font-size:.8rem}
 .ask{margin-top:14px;padding-top:4px;border-top:1px dashed var(--line)}.ask .btn{margin-top:8px}
+/* 科目B演習・模擬試験 */
+.scene{font-size:.95rem;line-height:1.8;margin:0 0 14px}
+.scene .sch{font-weight:700;margin-top:12px}.scene .sci{padding-left:1em;text-indent:-1em}.scene .sci.w{padding-left:1.6em;text-indent:-1.6em}
+.tw{overflow-x:auto;margin:8px 0}
+table.sc{border-collapse:collapse;font-size:.85rem;line-height:1.5}table.sc th,table.sc td{border:1px solid var(--line);padding:5px 8px;text-align:left;min-width:3.6em}table.sc th{background:var(--card);white-space:nowrap}
+.q.sq{margin-top:4px}
+.opt.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);background:var(--bg)}
+body.mocking .meta{position:sticky;z-index:4;background:var(--bg);padding:4px 0;font-weight:700}
+.mnav{display:flex;justify-content:space-between;gap:6px}.mnav .btn{margin-right:0;padding:9px 10px}.btn.flg.on{color:var(--star);border-color:var(--star)}
+.mg{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:6px}.mg p{grid-column:1/-1;margin:4px 0 0;font-size:.8rem;font-weight:700;color:var(--sub)}
+.mn{position:relative;height:34px;padding:0;border:1px solid var(--line);border-radius:5px;background:transparent;font-size:.8rem;cursor:pointer;overflow:hidden}
+.mn.an{background:var(--acc);color:var(--card);border-color:var(--acc)}.mn.cur{outline:2px solid var(--ink);outline-offset:1px}
+.mn.fl::after{content:"";position:absolute;top:0;right:0;border:6px solid;border-color:var(--star) var(--star) transparent transparent}
+.score small{font-size:.9rem;color:var(--sub)}.tiles.two{grid-template-columns:1fr 1fr}
+table.br td:nth-child(2){white-space:nowrap}table.br td:nth-child(3){width:26%}
+.scene table.sc td:first-child{min-width:6em}.swp{display:none}@media (max-width:560px){.swp{display:block}}
