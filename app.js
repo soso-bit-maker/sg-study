@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.0.0";
+var APP_VERSION = "1.0.1";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -48,7 +48,7 @@ function saveCfg() { LS.set("cfg", cfg); }
 
 function gh(path, o) {
   o = o || {};
-  var h = { "Authorization": "Bearer " + cfg.token, "Accept": o.accept || "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+  var h = { "Authorization": "Bearer " + cfg.token, "Accept": o.accept || "application/vnd.github+json" };
   if (o.headers) Object.keys(o.headers).forEach(function (k) { h[k] = o.headers[k]; });
   if (o.body) h["Content-Type"] = "application/json";
   return fetch(API + "/repos/" + encodeURIComponent(cfg.owner) + "/" + encodeURIComponent(cfg.repo) + "/" + path,
@@ -516,8 +516,18 @@ async function connect() {
     applyContent(await loadCached()); recompute(); home(); toast("接続しました"); sync();
   } catch (e) {
     cfg.owner = old.owner; cfg.repo = old.repo; cfg.token = old.token;
-    $("msg").textContent = e.message || String(e); $("conn").disabled = false;
+    var m = e.message || String(e);
+    if (e instanceof TypeError) m = await netDiag(tok || cfg.token);
+    $("msg").textContent = m; $("conn").disabled = false;
   }
+}
+
+/* 通信そのものが失敗したときの切り分け */
+async function netDiag(tok) {
+  if (/[^\x21-\x7e]/.test(tok)) return "トークンに使えない文字（空白や全角文字）が入っています。コピーし直して貼り付けてください。";
+  try { await fetch(API + "/zen", { cache: "no-store" }); }
+  catch (e) { return "GitHub（api.github.com）に接続できません。ネット接続、またはセキュリティソフト・ブラウザの拡張機能・会社や学校のネットワークがGitHubへの通信を止めていないか確認してください。"; }
+  return "GitHubには届きましたが、認証付きの通信がブラウザに止められました（" + navigator.userAgent.replace(/^.*\) /, "") + "）。ブラウザの拡張機能（広告ブロックなど）を一時的に止めて、もう一度試してください。";
 }
 
 /* ---------- 設定 ---------- */
