@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.0.3";
+var APP_VERSION = "1.0.4";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -51,7 +51,7 @@ function gh(path, o) {
   var h = { "Authorization": "Bearer " + cfg.token, "Accept": o.accept || "application/vnd.github+json" };
   if (o.headers) Object.keys(o.headers).forEach(function (k) { h[k] = o.headers[k]; });
   if (o.body) h["Content-Type"] = "application/json";
-  return fetch(API + "/repos/" + encodeURIComponent(cfg.owner) + "/" + encodeURIComponent(cfg.repo) + "/" + path,
+  return fetch(API + "/repos/" + encodeURIComponent(cfg.owner) + "/" + encodeURIComponent(cfg.repo) + (path ? "/" + path : ""),
     { method: o.method || "GET", headers: h, body: o.body, cache: "no-store" });
 }
 function httpErr(r, what) {
@@ -493,7 +493,7 @@ function setup(msg) {
   h += '<h2>接続先</h2>';
   h += '<label class="f" for="owner">GitHubのユーザー名</label><input type="text" id="owner" autocomplete="username" autocapitalize="off" spellcheck="false" value="' + esc(cfg.owner) + '">';
   h += '<label class="f" for="repo">データ用リポジトリ名</label><input type="text" id="repo" autocapitalize="off" spellcheck="false" value="' + esc(cfg.repo) + '">';
-  h += '<label class="f" for="tok">トークン</label><input type="text" id="tok" name="sg-token" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="github_pat_…">';
+  h += '<label class="f" for="tok">トークン</label><input type="password" id="tok" name="sg-token" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="github_pat_…">';
   h += '<button class="btn" id="conn">接続して始める</button><p class="note" id="msg" role="status">' + esc(msg || "") + '</p>';
   h += '<p class="note">アプリの版：' + APP_VERSION + '</p>';
   h += '<p class="note">トークンはこの端末のブラウザの中だけに保存され、GitHub以外には送りません。このトークンでできるのは、選んだ1つのリポジトリのファイルの読み書きだけです。端末をなくしたときは、GitHubの設定画面でこのトークンを削除してください。</p>';
