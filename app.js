@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.5.0";
+var APP_VERSION = "1.6.0";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -19,7 +19,7 @@ var toastT;
 function toast(msg) { var t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("on"); }, 2600); }
 
 /* ---------- 教材データ ---------- */
-var META, TERMS = [], AB = {}, BYID = {}, ABRE = null, CH = {}, EX = {}, QA = [], QB = [];
+var META, TERMS = [], AB = {}, BYID = {}, ABRE = null, CH = {}, EX = {}, QA = [], QB = [], YM = {}, TQ = {};
 var IMPS = ["無印", "○", "◎"], SRCS = ["テキスト", "徹底攻略", "テキスト・徹底攻略"];
 function bookLong(b) {
   var B = META.books.map(function (x) { return x.short + "（『" + x.title + "』）"; });
@@ -33,7 +33,8 @@ function applyContent(c) {
   EX = (c.explain && c.explain.items) || {};
   QA = (c.qa && c.qa.items) || [];
   QB = (c.qb && c.qb.items) || [];
-  buildLinks(); buildCloze();
+  YM = {}; var ym = (c.yomi && c.yomi.items) || {}; Object.keys(ym).forEach(function (k) { YM[k] = ym[k].split("|").map(normQ); });
+  buildLinks(); buildCloze(); buildTQ();
   initFilters();
 }
 function abbrs(text) {
@@ -88,7 +89,7 @@ async function putFileSafe(path, text, sha, msg) {
 }
 
 /* 教材ファイル：端末内（Cache Storage）に保存し、オフラインでも使う */
-var CFILES = ["meta", "terms", "abbr", "explain", "qa", "qb"], OPTIONAL = { explain: '{"version":0,"items":{}}', qa: '{"version":0,"items":[]}', qb: '{"version":0,"items":[]}' };
+var CFILES = ["meta", "terms", "abbr", "explain", "qa", "qb", "yomi"], OPTIONAL = { explain: '{"version":0,"items":{}}', qa: '{"version":0,"items":[]}', qb: '{"version":0,"items":[]}', yomi: '{"version":0,"items":{}}' };
 function ckey(f) { return new Request(location.origin + "/__sg-content/" + f + ".json"); }
 async function loadCached() {
   if (!window.caches) return null;
@@ -122,7 +123,7 @@ async function fetchContent() {
                 w:間違いの累計, lv:間隔反復の段階, due:次に出す時刻, lt:段階を更新した時刻}
    days["YYYY-MM-DD"] = [解答数, 正解数]   conf["正解ID>選んだID"] = 取り違えた回数
    set = {exam:"YYYY-MM-DD", goal:1日の目標問題数, t:変更時刻}
-   fav[id] = [1=お気に入り/0=外した, 変更時刻]   memo[id] = [メモ本文, 変更時刻]（どちらも最後に変更した端末のものを使う）
+   fav[用語または問題のid] = [1=お気に入り/0=外した, 変更時刻]   memo[id] = [メモ本文, 変更時刻]（どちらも最後に変更した端末のものを使う）
    G = 復習リストを空にした時刻
    間隔反復の段階は、全端末のうち最後に更新した端末のものを使う */
 var DEV = LS.get("dev", null);
@@ -133,11 +134,11 @@ var OTH = LS.get("oth", {});                 // 他端末: {端末ID: {sha, data
 var SY = LS.get("sync", { mySha: null, dirty: false, last: 0 });
 var MS = {}, MM = {};                        // 合算した解答回数・間違い回数
 var QS = {}, QL = {}, QW = {};
-var SR = {}, WW = {}, DAYS = {}, CONF = {}, SET = { exam: "", goal: 30 }, FAV = {}, MEMO = {}, MOCKS = [];
+var SR = {}, WW = {}, DAYS = {}, CONF = {}, SET = { exam: "", goal: 30 }, FAV = {}, QFAV = {}, MEMO = {}, MOCKS = [];
 function devs() { var a = [P]; Object.keys(OTH).forEach(function (k) { a.push(OTH[k].data); }); return a; }
 function clearTime(id, ds) { var x = 0; ds.forEach(function (d) { var r = d.terms[id]; if ((d.G || 0) > x) x = d.G; if (r && r.x > x) x = r.x; }); return x; }
 function recompute() {
-  var ds = devs(), st = null, fv = {}, mm = {}; MS = {}; MM = {}; SR = {}; WW = {}; DAYS = {}; CONF = {}; FAV = {}; MEMO = {};
+  var ds = devs(), st = null, fv = {}, mm = {}; MS = {}; MM = {}; SR = {}; WW = {}; DAYS = {}; CONF = {}; FAV = {}; QFAV = {}; MEMO = {};
   TERMS.forEach(function (t) {
     var id = t.id, s = 0, m = 0, w = 0, b = null, x = clearTime(id, ds);
     ds.forEach(function (d) {
@@ -163,7 +164,7 @@ function recompute() {
     if (d.set && (!st || (d.set.t || 0) > (st.t || 0))) st = d.set;
     [[d.fav, fv], [d.memo, mm]].forEach(function (x) { var src = x[0] || {}; Object.keys(src).forEach(function (k) { if (!x[1][k] || src[k][1] > x[1][k][1]) x[1][k] = src[k]; }); });
   });
-  Object.keys(fv).forEach(function (k) { if (fv[k][0] && BYID[k]) FAV[k] = 1; });
+  Object.keys(fv).forEach(function (k) { if (!fv[k][0]) return; if (BYID[k]) FAV[k] = 1; else if (qById(k)) QFAV[k] = 1; });
   Object.keys(mm).forEach(function (k) { if (mm[k][0] && BYID[k]) MEMO[k] = mm[k][0]; });
   MOCKS = []; ds.forEach(function (d) { MOCKS = MOCKS.concat(d.mock || []); }); MOCKS.sort(function (a, b) { return b.t - a.t; });
   SET = { exam: (st && st.exam) || "", goal: (st && +st.goal) || 30 };
@@ -210,10 +211,11 @@ function rec(id, ok, pick) {
 }
 function setFav(id, on) { (P.fav || (P.fav = {}))[id] = [on ? 1 : 0, now()]; touch(); }
 function setMemo(id, text) { text = String(text).trim(); if ((MEMO[id] || "") === text) return false; (P.memo || (P.memo = {}))[id] = [text, now()]; touch(); return true; }
-function favBtn(id) { return '<button class="btn alt fav' + (FAV[id] ? ' on' : '') + '" data-fav="' + id + '" aria-pressed="' + (FAV[id] ? 'true' : 'false') + '">' + (FAV[id] ? '★ お気に入り' : '☆ お気に入りに入れる') + '</button>'; }
+function isFav(id) { return !!(FAV[id] || QFAV[id]); }
+function favBtn(id) { var on = isFav(id); return '<button class="btn alt fav' + (on ? ' on' : '') + '" data-fav="' + id + '" aria-pressed="' + on + '">' + (on ? '★ お気に入り' : '☆ お気に入りに入れる') + '</button>'; }
 document.addEventListener("click", function (e) {
   var b = e.target.closest && e.target.closest("[data-fav]"); if (!b) return;
-  var id = b.dataset.fav, on = !FAV[id]; setFav(id, on);
+  var id = b.dataset.fav, on = !isFav(id); setFav(id, on);
   document.querySelectorAll('[data-fav="' + id + '"]').forEach(function (x) { x.outerHTML = favBtn(id); });
   toast(on ? "お気に入りに入れました" : "お気に入りから外しました");
 });
@@ -681,7 +683,7 @@ function kaPool() {
   return QA.filter(function (q) {
     if (KA.ch[q.ch] === false) return false;
     if (KA.mode === "miss") return QL[q.id] === false;
-    if (KA.mode === "new") return true;
+    if (KA.mode === "fav") return QFAV[q.id];
     return true;
   });
 }
@@ -700,6 +702,7 @@ function kamokuA() {
   });
   h += '<h2>出し方</h2><label class="row"><input type="radio" name="km" value="new"' + (KA.mode === "new" ? ' checked' : '') + '>まだ解いていない問題から順に（解き終えたら回数が少ない順）</label>';
   h += '<label class="row"><input type="radio" name="km" value="miss"' + (KA.mode === "miss" ? ' checked' : '') + '>前回まちがえた問題だけ</label>';
+  h += '<label class="row"><input type="radio" name="km" value="fav"' + (KA.mode === "fav" ? ' checked' : '') + '>お気に入りの問題だけ（' + QA.filter(function (q) { return QFAV[q.id]; }).length + '問）</label>';
   h += '<label class="row"><input type="radio" name="km" value="rand"' + (KA.mode === "rand" ? ' checked' : '') + '>すべてからランダム</label>';
   h += '<p class="row">1回の問題数 <select id="ksize"><option value="5">5問</option><option value="10">10問</option><option value="20">20問</option></select></p>';
   h += '<p class="count" id="kcnt"></p><button class="btn" id="kgo">始める</button><button class="btn alt" id="kback">ホームへ</button>';
@@ -712,7 +715,7 @@ function kamokuA() {
   cntK(); scrollTo(0, 0);
 }
 function kaStart(pool) {   // pool：模擬試験の弱点から始めるときの問題
-  KP = pool || null;
+  KP = pool || null; RETS = [];
   var p = shuf(pool || kaPool()); if (!p.length) return;
   if (KA.mode !== "rand" || pool) p.sort(function (a, b) { return (QS[a.id] || 0) - (QS[b.id] || 0); });
   KL = shuf(p.slice(0, +KA.size)); KI = 0; KR = 0; KW = []; kaShow();
@@ -725,10 +728,10 @@ function kaShow() {
   var h = '<p class="ch">' + esc(CH[q.ch]) + ' ＞ ' + esc(secName(q.sec)) + (QS[q.id] ? '（解いた回数 ' + QS[q.id] + '回・前回 ' + (QL[q.id] ? '正解' : '不正解') + '）' : '') + '</p>';
   h += '<p class="q kq">' + esc(q.q).replace(/\n/g, "<br>") + '</p>';
   ord.forEach(function (o, i) { h += '<button class="opt" data-i="' + i + '"><b>' + KANA[i] + '</b>　' + esc(q.c[o]) + '</button>'; });
-  h += '<div id="fb"><button class="btn alt" id="idk">わからない</button></div><button class="btn alt" id="quit">やめる</button>';
+  h += '<div id="fb"><button class="btn alt" id="idk">わからない</button></div><button class="btn alt" id="quit">' + (RETS.length ? '用語の解説に戻る' : 'やめる') + '</button>';
   $("box").innerHTML = h;
   $("box").querySelectorAll(".opt").forEach(function (b) { b.onclick = function () { kaAnswer(q, ord, +b.dataset.i); }; });
-  $("idk").onclick = function () { kaAnswer(q, ord, -1); }; $("quit").onclick = kamokuA;
+  $("idk").onclick = function () { kaAnswer(q, ord, -1); }; $("quit").onclick = RETS.length ? retBack : kamokuA;
   scrollTo(0, 0);
 }
 function qRec(id, ok) {   // 科目A・科目Bの解答を記録する（このあと touch() を呼ぶ）
@@ -748,7 +751,7 @@ function qTail(q, ask) {   // ポイント・関係する用語・質問文の�
   if (q.p) h += '<h2>ポイント</h2><div class="box exam"><p>' + linkify(q.p, null, {}) + '</p></div>';
   var rel = (q.t || []).filter(function (id) { return BYID[id]; });
   if (rel.length) h += '<h2>関係する用語</h2><p class="sib">' + rel.map(function (id) { return star(BYID[id]) + tlink(BYID[id]); }).join("　") + '</p>';
-  return h + askBtn(ask);
+  return h + favBtn(q.id) + askBtn(ask);
 }
 function kaAnswer(q, ord, i) {
   if (KDONE) return; KDONE = true;
@@ -758,11 +761,12 @@ function kaAnswer(q, ord, i) {
   $("sc").textContent = "正解 " + KR;
   markOpts(good, i);
   var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　正解は ' + KANA[good] + '</p>' + kaExplain(q, ord, i);
-  h += '<button class="btn" id="next">' + (KI + 1 < KL.length ? "次の問題" : "結果を見る") + '</button>';
+  h += '<button class="btn" id="next">' + (KI + 1 < KL.length ? "次の問題" : RETS.length ? "用語の解説に戻る" : "結果を見る") + '</button>';
   $("fb").innerHTML = h; wireAsk();
   $("next").onclick = function () { KI++; KI < KL.length ? kaShow() : kaResult(); };
 }
 function kaResult() {
+  if (RETS.length) { retBack(); return; }
   view = "kares"; $("no").textContent = "科目A 結果"; $("sc").textContent = "";
   var h = '<p class="score">' + KR + ' / ' + KL.length + '</p><p>正答率 ' + Math.round(KR / KL.length * 100) + '%</p>';
   if (KW.length) { h += '<h2>まちがえた問題</h2><dl>'; KW.forEach(function (q) { h += '<dt>' + esc(secName(q.sec)) + '</dt><dd>' + esc(q.q.length > 70 ? q.q.slice(0, 70) + "…" : q.q) + '</dd>'; }); h += '</dl>'; }
@@ -776,7 +780,7 @@ function kaResult() {
    記録は科目Aと同じ qa[id] に入れる。解説が「ア」「イ」で選択肢を指すので、選択肢は並べ替えない */
 var KB = LS.get("kb", { th: {}, mode: "new", size: "5" }), BL, BI, BR, BW, BDONE, BP = null;
 function kbThemes() { var a = []; QB.forEach(function (q) { if (a.indexOf(q.th) < 0) a.push(q.th); }); return a; }
-function kbPool() { return QB.filter(function (q) { return KB.th[q.th] !== false && (KB.mode !== "miss" || QL[q.id] === false); }); }
+function kbPool() { return QB.filter(function (q) { return KB.th[q.th] !== false && (KB.mode !== "miss" || QL[q.id] === false) && (KB.mode !== "fav" || QFAV[q.id]); }); }
 function qStat(q) { return !QS[q.id] ? '未解答' : QL[q.id] ? '<span class="okm">○ 前回正解</span>' : '<span class="ngm">× 前回不正解</span>'; }
 function kbScene(s) {
   var out = "", tb = null, ls = String(s).split("\n");
@@ -807,22 +811,22 @@ function kamokuB() {
     var a = QB.filter(function (q) { return q.th === t; }), s = a.filter(function (q) { return QS[q.id]; }).length, m = a.filter(function (q) { return QL[q.id] === false; }).length;
     h += '<label class="row"><input type="checkbox" data-bt="' + i + '"' + (KB.th[t] !== false ? ' checked' : '') + '>' + esc(t) + ' <span>' + a.length + '問・解答済 ' + s + (m ? '・前回不正解 ' + m : '') + '</span></label>';
   });
-  h += '<h2>出し方</h2>' + [["new", "まだ解いていない問題から順に（解き終えたら回数が少ない順）"], ["miss", "前回まちがえた問題だけ"], ["rand", "すべてからランダム"]].map(function (x) { return '<label class="row"><input type="radio" name="bm" value="' + x[0] + '"' + (KB.mode === x[0] ? ' checked' : '') + '>' + x[1] + '</label>'; }).join("");
+  h += '<h2>出し方</h2>' + [["new", "まだ解いていない問題から順に（解き終えたら回数が少ない順）"], ["miss", "前回まちがえた問題だけ"], ["fav", "お気に入りの問題だけ（" + QB.filter(function (q) { return QFAV[q.id]; }).length + "問）"], ["rand", "すべてからランダム"]].map(function (x) { return '<label class="row"><input type="radio" name="bm" value="' + x[0] + '"' + (KB.mode === x[0] ? ' checked' : '') + '>' + x[1] + '</label>'; }).join("");
   h += '<p class="row">1回の問題数 <select id="bsize"><option value="1">1問</option><option value="3">3問</option><option value="5">5問</option></select></p>';
   h += '<p class="count" id="bcnt"></p><button class="btn" id="bgo">始める</button><button class="btn alt" id="bback">ホームへ</button>';
-  h += '<h2>事例を選んで解く</h2>' + QB.map(function (q, i) { return '<button class="drow" data-bq="' + i + '"><span class="dt">' + esc(q.ti) + '</span><span class="dk">' + esc(q.th) + '・' + qStat(q) + '</span></button>'; }).join("");
+  h += '<h2>事例を選んで解く</h2>' + QB.map(function (q, i) { return '<button class="drow" data-bq="' + i + '"><span class="dt">' + (QFAV[q.id] ? '<span class="fv" aria-label="お気に入り">★</span> ' : '') + esc(q.ti) + '</span><span class="dk">' + esc(q.th) + '・' + qStat(q) + '</span></button>'; }).join("");
   $("box").innerHTML = h;
   var T = kbThemes(), cntB = function () { var n = kbPool().length; $("bcnt").textContent = "条件に合う問題：" + n + "問"; $("bgo").disabled = !n; };
   $("box").querySelectorAll("input[data-bt]").forEach(function (c) { c.onchange = function () { KB.th[T[+c.dataset.bt]] = c.checked; LS.set("kb", KB); cntB(); }; });
   $("box").querySelectorAll("input[name=bm]").forEach(function (r) { r.onchange = function () { KB.mode = r.value; LS.set("kb", KB); cntB(); }; });
   $("bsize").value = KB.size; $("bsize").onchange = function () { KB.size = this.value; LS.set("kb", KB); };
   $("bgo").onclick = function () { kbStart(); }; $("bback").onclick = home;
-  $("box").querySelectorAll("[data-bq]").forEach(function (b) { b.onclick = function () { BL = [QB[+b.dataset.bq]]; BI = 0; BR = 0; BW = []; kbShow(); }; });
+  $("box").querySelectorAll("[data-bq]").forEach(function (b) { b.onclick = function () { RETS = []; BL = [QB[+b.dataset.bq]]; BI = 0; BR = 0; BW = []; kbShow(); }; });
   cntB(); scrollTo(0, 0);
 }
 function lessSeen(a) { return shuf(a).sort(function (x, y) { return (QS[x.id] || 0) - (QS[y.id] || 0); }); }
 function kbStart(pool) {
-  BP = pool || null;
+  BP = pool || null; RETS = [];
   var p = pool || kbPool(); if (!p.length) return;
   p = KB.mode === "rand" && !pool ? shuf(p) : lessSeen(p);
   BL = shuf(p.slice(0, +KB.size)); BI = 0; BR = 0; BW = []; kbShow();
@@ -834,10 +838,10 @@ function kbShow() {
   var h = '<p class="ch">' + esc(q.th) + '：' + esc(q.ti) + (QS[q.id] ? '（解いた回数 ' + QS[q.id] + '回・前回 ' + (QL[q.id] ? '正解' : '不正解') + '）' : '') + '</p>' + kbScene(q.s);
   h += '<p class="q kq sq"><span class="fmt">設問</span>' + esc(q.q) + '</p>';
   q.c.forEach(function (c, i) { h += '<button class="opt" data-i="' + i + '"><b>' + KANA[i] + '</b>　' + esc(c) + '</button>'; });
-  h += '<div id="fb"><button class="btn alt" id="idk">わからない</button></div><button class="btn alt" id="quit">やめる</button>';
+  h += '<div id="fb"><button class="btn alt" id="idk">わからない</button></div><button class="btn alt" id="quit">' + (RETS.length ? '用語の解説に戻る' : 'やめる') + '</button>';
   $("box").innerHTML = h;
   $("box").querySelectorAll(".opt").forEach(function (b) { b.onclick = function () { kbAnswer(q, +b.dataset.i); }; });
-  $("idk").onclick = function () { kbAnswer(q, -1); }; $("quit").onclick = kamokuB;
+  $("idk").onclick = function () { kbAnswer(q, -1); }; $("quit").onclick = RETS.length ? retBack : kamokuB;
   scrollTo(0, 0);
 }
 function kbExplain(q, i) {
@@ -851,10 +855,11 @@ function kbAnswer(q, i) {
   if (ok) BR++; else BW.push(q);
   $("sc").textContent = "正解 " + BR;
   markOpts(q.a, i);
-  $("fb").innerHTML = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　正解は ' + KANA[q.a] + '</p>' + kbExplain(q, i) + '<button class="btn" id="next">' + (BI + 1 < BL.length ? "次の問題" : "結果を見る") + '</button>';
+  $("fb").innerHTML = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　正解は ' + KANA[q.a] + '</p>' + kbExplain(q, i) + '<button class="btn" id="next">' + (BI + 1 < BL.length ? "次の問題" : RETS.length ? "用語の解説に戻る" : "結果を見る") + '</button>';
   $("next").onclick = function () { BI++; BI < BL.length ? kbShow() : kbResult(); };
 }
 function kbResult() {
+  if (RETS.length) { retBack(); return; }
   view = "kbres"; $("no").textContent = "科目B 結果"; $("sc").textContent = "";
   var h = '<p class="score">' + BR + ' / ' + BL.length + '</p><p>正答率 ' + Math.round(BR / BL.length * 100) + '%</p>';
   if (BW.length) h += '<h2>まちがえた問題</h2><dl>' + BW.map(function (q) { return '<dt>' + esc(q.ti) + '</dt><dd>' + esc(q.th) + '</dd>'; }).join("") + '</dl>';
@@ -864,11 +869,13 @@ function kbResult() {
   scrollTo(0, 0);
 }
 
-/* ---------- 模擬試験（科目A 48問＋科目B 12問・120分） ----------
+/* ---------- 模擬試験（60問・120分／30問・60分） ----------
    途中の状態は端末内の "mock" に保存（同期しない）。時間は問題の画面を表示している間だけ進む。
-   MK = {t:開始時刻, a:[[id, 選択肢の並び]…], b:[id…], ans:{id:選んだ選択肢（元の番号）}, fl:{id:1}, i:表示中の問題, el:経過ミリ秒}
-   採点後は、結果を mock=[{t, a, an, b, bn, min, un, to, ch:{章:[正解,問題数]}, th:{テーマ:[正解,問題数]}}] として記録し、端末間で合わせる */
-var MKA = { 1: 8, 2: 7, 3: 7, 4: 6, 5: 5, 6: 5, 7: 4, 8: 3, 9: 3 }, MKN = 48, MKB = 12, MKT = 120 * 60000;
+   MK = {t:開始時刻, a:[[id, 選択肢の並び]…], b:[id…], ans:{id:選んだ選択肢（元の番号）}, fl:{id:1}, i:表示中の問題, el:経過ミリ秒, m:制限時間（分。ないものは120）}
+   採点後は、結果を mock=[{t, a, an, b, bn, min, lm:制限時間（分）, un, to, ch:{章:[正解,問題数]}, th:{テーマ:[正解,問題数]}}] として記録し、端末間で合わせる */
+var MKA = { 1: 8, 2: 7, 3: 7, 4: 6, 5: 5, 6: 5, 7: 4, 8: 3, 9: 3 }, MKN = 48, MKB = 12;
+var MKS = { full: { a: 48, b: 12, m: 120, n: "60問・120分（本番と同じ）" }, half: { a: 24, b: 6, m: 60, n: "30問・60分（本番の半分）" } };
+function mLim(m) { return (m.m || 120) * 60000; }
 var MK = LS.get("mock", null), MTICK = 0, MOPEN = false;
 function qById(id) { var L = id.slice(0, 2) === "b-" ? QB : QA; for (var i = 0; i < L.length; i++) if (L[i].id === id) return L[i]; return null; }
 function isB(q) { return q.id.slice(0, 2) === "b-"; }
@@ -879,21 +886,23 @@ function mockOk(m) {
 }
 function mockSave() { LS.set("mock", MK); }
 function mmss(ms) { var s = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
-function mockHome() { return MK && mockOk(MK) ? '模擬試験を再開（残り' + Math.ceil((MKT - MK.el) / 60000) + '分）' : '模擬試験（60問・120分）'; }
+function mockHome() { return MK && mockOk(MK) ? '模擬試験を再開（残り' + Math.ceil((mLim(MK) - MK.el) / 60000) + '分）' : '模擬試験（60問／30問）'; }
 function mockMenu() {
   if (VP) { stopSpeech(); VP = null; }
   view = "mockmenu"; $("no").textContent = "模擬試験"; $("sc").textContent = "";
   if (MK && !mockOk(MK)) { MK = null; LS.set("mock", null); toast("教材が更新されたため、途中の模擬試験は続けられなくなりました"); }
   var last = LS.get("mocklast", null); if (last && !mockOk(last)) last = null;
-  var h = '<p>本番と同じ、科目A ' + MKN + '問・科目B ' + MKB + '問・120分で解きます。採点のあとに、分野ごとの弱点と全問の解説が見られます。</p>';
-  h += '<ul class="pl"><li>どの問題からでも解けて、答えは採点するまで何度でも変えられます。</li><li>解いている間は、正解も解説も出ません。</li><li>途中でやめても、この端末に保存されます。時間は、問題の画面を開いている間だけ進みます。</li><li>120分たつと、そこまでの答えで自動的に採点します。</li><li>まだ解いていない問題を優先して選びます。</li></ul>';
+  var h = '<p>本番の形式で、科目Aと科目Bを続けて解きます。採点のあとに、分野ごとの弱点と全問の解説が見られます。</p>';
+  h += '<ul class="pl"><li>どの問題からでも解けて、答えは採点するまで何度でも変えられます。</li><li>解いている間は、正解も解説も出ません。</li><li>途中でやめても、この端末に保存されます。時間は、問題の画面を開いている間だけ進みます。</li><li>時間がたつと、そこまでの答えで自動的に採点します。</li><li>まだ解いていない問題を優先して選びます。</li></ul>';
+  var kd = LS.get("mockkind", "full"), kinds = '<div role="radiogroup" aria-label="模擬試験の種類">' + Object.keys(MKS).map(function (k) { var x = MKS[k]; return '<label class="row"><input type="radio" name="mk" value="' + k + '"' + (kd === k ? ' checked' : '') + '>' + x.n + ' <span>科目A ' + x.a + '問・科目B ' + x.b + '問</span></label>'; }).join("") + '</div>';
   if (MK) {
-    h += '<div class="box"><p><b>途中の模擬試験があります</b></p><p>' + fmtTime(MK.t) + ' 開始・解答済 ' + Object.keys(MK.ans).length + ' / ' + mockIds(MK).length + '問・残り ' + mmss(MKT - MK.el) + '</p></div>';
-    h += '<button class="btn" id="mres">再開する</button><button class="btn danger" id="mdel">やめて新しく始める</button><div id="mdc" hidden class="box"><p>途中の答えは消えます。よろしいですか。</p><button class="btn danger" id="mdy">消して新しく始める</button><button class="btn alt" id="mdn">戻る</button></div>';
-  } else h += '<button class="btn" id="mgo">始める</button>';
+    h += '<div class="box"><p><b>途中の模擬試験があります</b></p><p>' + fmtTime(MK.t) + ' 開始・' + MKS[MK.m === 60 ? 'half' : 'full'].n.split('（')[0] + '・解答済 ' + Object.keys(MK.ans).length + ' / ' + mockIds(MK).length + '問・残り ' + mmss(mLim(MK) - MK.el) + '</p></div>';
+    h += '<button class="btn" id="mres">再開する</button><button class="btn danger" id="mdel">やめて新しく始める</button><div id="mdc" hidden class="box"><p>途中の答えは消えます。よろしいですか。</p>' + kinds + '<button class="btn danger" id="mdy">消して新しく始める</button><button class="btn alt" id="mdn">戻る</button></div>';
+  } else h += '<h2>種類</h2>' + kinds + '<button class="btn" id="mgo">始める</button>';
   if (last) h += '<button class="btn alt" id="mlast">前回の結果と解説（' + fmtTime(last.end) + '）</button>';
   h += '<button class="btn alt" id="mback">ホームへ</button>' + mockHist();
   $("box").innerHTML = h;
+  $("box").querySelectorAll("input[name=mk]").forEach(function (x) { x.onchange = function () { LS.set("mockkind", x.value); }; });
   if ($("mgo")) $("mgo").onclick = mockStart;
   if ($("mres")) { $("mres").onclick = function () { mockShow(MK.i); }; $("mdel").onclick = function () { $("mdc").hidden = false; }; $("mdn").onclick = function () { $("mdc").hidden = true; }; $("mdy").onclick = mockStart; }
   if ($("mlast")) $("mlast").onclick = function () { mockResult(last); };
@@ -902,16 +911,18 @@ function mockMenu() {
 function mockPts(m) { return Math.round((m.a + m.b) / (m.an + m.bn) * 1000); }
 function mockHist() {
   if (!MOCKS.length) return '';
-  return '<h2>これまでの模擬試験</h2><div class="tw"><table class="sc"><tr><th scope="col">日時</th><th scope="col">目安の点</th><th scope="col">科目A</th><th scope="col">科目B</th><th scope="col">時間</th></tr>' + MOCKS.map(function (m) { return '<tr><td>' + fmtTime(m.t) + '</td><td>' + mockPts(m) + '点</td><td>' + m.a + ' / ' + m.an + '</td><td>' + m.b + ' / ' + m.bn + '</td><td>' + (m.to ? '時間切れ' : m.min + '分') + '</td></tr>'; }).join("") + '</table></div>';
+  return '<h2>これまでの模擬試験</h2><div class="tw"><table class="sc"><tr><th scope="col">日時</th><th scope="col">目安の点</th><th scope="col">科目A</th><th scope="col">科目B</th><th scope="col">時間</th></tr>' + MOCKS.map(function (m) { return '<tr><td>' + fmtTime(m.t) + '</td><td>' + mockPts(m) + '点</td><td>' + m.a + ' / ' + m.an + '</td><td>' + m.b + ' / ' + m.bn + '</td><td>' + (m.to ? '時間切れ' : m.min + '分') + ' / ' + (m.lm || 120) + '分' + '</td></tr>'; }).join("") + '</table></div>';
 }
 function mockStart() {
-  var a = [], used = {};
-  Object.keys(MKA).forEach(function (k) { lessSeen(QA.filter(function (q) { return String(q.ch) === k; })).slice(0, MKA[k]).forEach(function (q) { a.push(q); used[q.id] = 1; }); });
-  if (a.length < MKN) a = a.concat(lessSeen(QA.filter(function (q) { return !used[q.id]; })).slice(0, MKN - a.length));
-  var b = [], T = kbThemes(), n = Math.floor(MKB / T.length);
+  var kind = MKS[LS.get("mockkind", "full")] || MKS.full, NA = kind.a, NB = kind.b, a = [], used = {}, cn = {}, rest = NA, odd = [];
+  Object.keys(MKA).forEach(function (k) { var x = MKA[k] * NA / MKN; cn[k] = Math.floor(x); rest -= cn[k]; if (x > cn[k]) odd.push(k); });
+  shuf(odd).slice(0, rest).forEach(function (k) { cn[k]++; });   // 半端が出た章は、増やす章を毎回くじ引きで決める
+  Object.keys(cn).forEach(function (k) { lessSeen(QA.filter(function (q) { return String(q.ch) === k; })).slice(0, cn[k]).forEach(function (q) { a.push(q); used[q.id] = 1; }); });
+  if (a.length < NA) a = a.concat(lessSeen(QA.filter(function (q) { return !used[q.id]; })).slice(0, NA - a.length));
+  var b = [], T = kbThemes(), n = Math.floor(NB / T.length);
   T.forEach(function (t) { b = b.concat(lessSeen(QB.filter(function (q) { return q.th === t; })).slice(0, n)); });
-  if (b.length < MKB) b = b.concat(lessSeen(QB.filter(function (q) { return b.indexOf(q) < 0; })).slice(0, MKB - b.length));
-  MK = { t: now(), a: shuf(a).map(function (q) { return [q.id, shuf(q.c.map(function (c, i) { return i; }))]; }), b: shuf(b).map(function (q) { return q.id; }), ans: {}, fl: {}, i: 0, el: 0 };
+  if (b.length < NB) b = b.concat(lessSeen(QB.filter(function (q) { return b.indexOf(q) < 0; })).slice(0, NB - b.length));
+  MK = { t: now(), a: shuf(a).map(function (q) { return [q.id, shuf(q.c.map(function (c, i) { return i; }))]; }), b: shuf(b).map(function (q) { return q.id; }), ans: {}, fl: {}, i: 0, el: 0, m: kind.m };
   MOPEN = false; mockSave(); mockShow(0);
 }
 function mockAt(m, i) { var A = i < m.a.length, q = qById(A ? m.a[i][0] : m.b[i - m.a.length]); return { q: q, ord: A ? m.a[i][1] : q.c.map(function (c, k) { return k; }) }; }
@@ -960,14 +971,14 @@ function mockConfirm() {
 }
 /* 経過時間：問題の画面が表示されている間だけ足す（端末のスリープや別アプリの間は進めない） */
 function mockAdd() { if (!MK || view !== "mock") return; var t = now(), d = t - MTICK; MTICK = t; if (d > 0 && !document.hidden) MK.el += Math.min(d, 3000); }
-function mockClock() { document.body.classList.toggle("mocking", view === "mock"); if (view !== "mock" || !MK) return; $("no").parentNode.style.top = $("top").offsetHeight + "px"; $("sc").textContent = "残り " + mmss(MKT - MK.el); }
+function mockClock() { document.body.classList.toggle("mocking", view === "mock"); if (view !== "mock" || !MK) return; $("no").parentNode.style.top = $("top").offsetHeight + "px"; $("sc").textContent = "残り " + mmss(mLim(MK) - MK.el); }
 var mockN = 0;
 setInterval(function () {
   if (view === "mock" && MK) {
     var b = MK.el; mockAdd();
-    if (MKT - b > 600000 && MKT - MK.el <= 600000) toast("残り10分です");
+    if (mLim(MK) - b > 600000 && mLim(MK) - MK.el <= 600000) toast("残り10分です");
     if (++mockN % 5 === 0) mockSave();
-    if (MK.el >= MKT) { mockFinish(true); return; }
+    if (MK.el >= mLim(MK)) { mockFinish(true); return; }
   }
   mockClock();
 }, 1000);
@@ -976,7 +987,7 @@ window.addEventListener("pagehide", function () { if (view === "mock" && MK) { m
 function mockFinish(to) {
   mockAdd(); if (!MK) return;
   if (!mockOk(MK)) { mockMenu(); return; }
-  var m = MK, R = { t: now(), a: 0, an: m.a.length, b: 0, bn: m.b.length, min: Math.round(Math.min(m.el, MKT) / 60000), un: 0, ch: {}, th: {} };
+  var m = MK, R = { t: now(), a: 0, an: m.a.length, b: 0, bn: m.b.length, min: Math.round(Math.min(m.el, mLim(m)) / 60000), lm: m.m || 120, un: 0, ch: {}, th: {} };
   if (to) R.to = 1;
   mockIds(m).forEach(function (id) {
     var q = qById(id), B = isB(q), an = m.ans[id], ok = an === q.a, g = B ? R.th : R.ch, k = B ? q.th : q.ch, c = g[k] || (g[k] = [0, 0]);
@@ -985,22 +996,22 @@ function mockFinish(to) {
   });
   (P.mock || (P.mock = [])).push(R);
   m.end = R.t; m.r = R; MK = null; LS.set("mock", null); LS.set("mocklast", m); touch();
-  if (to) toast("120分たったので採点しました");
+  if (to) toast(R.lm + "分たったので採点しました");
   mockResult(m);
 }
 function mockResult(m) {
   view = "mockres"; mockClock(); $("no").textContent = "模擬試験の結果"; $("sc").textContent = "";
   var R = m.r, pts = mockPts(R), pct = function (c) { return Math.round(c[0] / c[1] * 100); };
-  var h = '<p class="src">' + fmtTime(R.t) + '・かかった時間 ' + (R.to ? '120分（時間切れ）' : R.min + '分') + (R.un ? '・未解答 ' + R.un + '問' : '') + '</p>';
+  var h = '<p class="src">' + fmtTime(R.t) + '・かかった時間 ' + (R.to ? (R.lm || 120) + '分（時間切れ）' : R.min + '分') + (R.un ? '・未解答 ' + R.un + '問' : '') + '</p>';
   h += '<p class="score">' + pts + '<small> / 1000点（目安）</small></p><p class="res ' + (pts >= 600 ? 'ok">合格の目安（600点）に届いています' : 'ng">合格の目安（600点）まで、あと' + (600 - pts) + '点') + '</p>';
   h += '<div class="tiles two"><div class="tile"><span class="tl1">科目A</span><span class="tv">' + R.a + '<small> / ' + R.an + '問</small></span><span class="tl2">正答率 ' + pct([R.a, R.an]) + '%</span></div><div class="tile"><span class="tl1">科目B</span><span class="tv">' + R.b + '<small> / ' + R.bn + '問</small></span><span class="tl2">正答率 ' + pct([R.b, R.bn]) + '%</span></div></div>';
-  h += '<p class="note">点数は「正解数 ÷ 60 × 1000」で出した目安です。本番は問題ごとの難しさを考えた方式（IRT）で採点するので、同じ点になるとは限りません。</p>';
+  h += '<p class="note">点数は「正解数 ÷ ' + (R.an + R.bn) + ' × 1000」で出した目安です。本番は問題ごとの難しさを考えた方式（IRT）で採点するので、同じ点になるとは限りません。</p>';
   var W = [];
   Object.keys(R.ch).forEach(function (k) { W.push({ nm: CH[k], k: k, c: R.ch[k] }); });
   Object.keys(R.th).forEach(function (k) { W.push({ nm: k, k: k, b: 1, c: R.th[k] }); });
   var tbl = function (ti, hd, a) { return '<h2>' + ti + '</h2><table class="dev br"><tr><td>' + hd + '</td><td>正解</td><td>正答率</td></tr>' + a.map(function (w) { return '<tr><td>' + esc(w.nm) + '</td><td>' + w.c[0] + ' / ' + w.c[1] + '</td><td><span class="bar"><i style="width:' + pct(w.c) + '%"></i></span>' + pct(w.c) + '%</td></tr>'; }).join("") + '</table>'; };
   var weak = W.filter(function (w) { return pct(w.c) < 60; }).sort(function (x, y) { return pct(x.c) - pct(y.c) || y.c[1] - x.c[1]; }).slice(0, 5);
-  h += '<h2>弱点（正答率が60%未満の分野）</h2>' + (weak.length ? '<div class="wk">' + weak.map(function (w, i) { return '<div class="wkr"><span><b>' + esc(w.nm) + '</b><br><span class="src">科目' + (w.b ? 'B' : 'A') + '・' + w.c[1] + '問中 ' + w.c[0] + '問正解</span></span><button class="btn alt" data-mw="' + i + '">演習する</button></div>'; }).join("") + '</div><p class="note">1分野の問題数が少ないので、結果は大まかな傾向として見てください。</p>' : '<p>60%未満の分野はありません。</p>');
+  h += '<h2>弱点（正答率が60%未満の分野）</h2>' + (weak.length ? '<div class="wk">' + weak.map(function (w, i) { return '<div class="wkr"><span><b>' + esc(w.nm) + '</b><br><span class="src">科目' + (w.b ? 'B' : 'A') + '・' + w.c[1] + '問中 ' + w.c[0] + '問正解</span></span><button class="btn alt" data-mw="' + i + '">演習する</button></div>'; }).join("") + '</div><p class="note">' + (R.an + R.bn < 60 ? '30問版は1分野が1〜4問ほどなので、弱点は' : '1分野の問題数が少ないので、結果は') + '大まかな傾向として見てください。</p>' : '<p>60%未満の分野はありません。</p>');
   h += tbl("科目A（章ごと）", "章", W.filter(function (w) { return !w.b; })) + tbl("科目B（テーマごと）", "テーマ", W.filter(function (w) { return w.b; }));
   h += '<h2>全問の結果（タップすると解説）</h2>' + mockIds(m).map(function (id, i) {
     var q = qById(id), an = m.ans[id], ok = an === q.a;
@@ -1023,6 +1034,40 @@ function mockReview(m, i) {
   $("box").innerHTML = h; markOpts(good, pos);
   $("rprev").onclick = function () { mockReview(m, i - 1); }; $("rnext").onclick = function () { mockReview(m, i + 1); }; $("rlist").onclick = function () { mockResult(m); };
   scrollTo(0, 0);
+}
+
+/* ---------- 用語の解説から、その用語が出る問題を解く ----------
+   解く前の画面をそのまま取っておき、解き終わったら元の画面と用語の解説に戻す */
+var RETS = [];
+function buildTQ() {   // TQ[用語id] = 問題idの一覧（関係する用語に挙げた問題を先に、文中に出てくるだけの問題を後に）
+  TQ = {}; var add = function (t, id) { var a = TQ[t] || (TQ[t] = []); if (a.indexOf(id) < 0) a.push(id); }, all = QA.concat(QB);
+  all.forEach(function (q) { (q.t || []).forEach(function (t) { add(t, q.id); }); });
+  if (LINKRE) all.forEach(function (q) { var m, tx = [q.s || "", q.q].concat(q.c).join("\n"); LINKRE.lastIndex = 0; while ((m = LINKRE.exec(tx))) if (ALIAS[m[0]]) add(ALIAS[m[0]], q.id); });
+}
+function tqList(id, n) {
+  var a = TQ[id] || []; if (!a.length) return '';
+  return '<h2>この用語が出る問題（' + a.length + '問）</h2>' + a.slice(0, n).map(function (k) {
+    var q = qById(k), B = isB(q), tx = B ? q.ti : q.q.replace(/\n/g, " ");
+    return '<button class="drow" data-tq="' + k + '"><span class="dt sm">' + (QFAV[k] ? '<span class="fv" aria-label="お気に入り">★</span> ' : '') + esc(tx.length > 60 ? tx.slice(0, 60) + "…" : tx) + '</span><span class="dk">科目' + (B ? 'B' : 'A') + '・' + qStat(q) + '</span></button>';
+  }).join("") + (a.length > n ? '<button class="btn alt" id="tqmore">さらに表示（残り ' + (a.length - n) + '問）</button>' : '');
+}
+function tqWire(id) {
+  var w = $("tqs"); if (!w) return;
+  w.querySelectorAll("[data-tq]").forEach(function (b) { b.onclick = function () { peek(b.dataset.tq, id); }; });
+  if ($("tqmore")) $("tqmore").onclick = function () { w.innerHTML = tqList(id, 999); tqWire(id); };
+}
+function peek(qid, term) {
+  var q = qById(qid); if (!q) return;
+  var o = { v: view, no: $("no").textContent, sc: $("sc").textContent, y: window.scrollY, kids: [].slice.call($("box").childNodes), term: term, s: [KL, KI, KR, KW, KDONE, KP, BL, BI, BR, BW, BDONE, BP] };
+  closeTerm(); o.kids.forEach(function (n) { n.remove(); });
+  RETS.push(o);
+  if (isB(q)) { BL = [q]; BI = 0; BR = 0; BW = []; kbShow(); } else { KL = [q]; KI = 0; KR = 0; KW = []; kaShow(); }
+}
+function retBack() {
+  var o = RETS.pop(), s = o.s; KL = s[0]; KI = s[1]; KR = s[2]; KW = s[3]; KDONE = s[4]; KP = s[5]; BL = s[6]; BI = s[7]; BR = s[8]; BW = s[9]; BDONE = s[10]; BP = s[11];
+  if (o.v === "home") home();
+  else { view = o.v; $("no").textContent = o.no; $("sc").textContent = o.sc; $("box").innerHTML = ""; o.kids.forEach(function (n) { $("box").appendChild(n); }); }
+  scrollTo(0, o.y); openTerm(o.term);
 }
 
 /* ---------- 「Claudeに質問」：質問文をコピーして、Claudeのアプリに貼り付けて使う ---------- */
@@ -1137,7 +1182,7 @@ function dict() {
   if (VP) { stopSpeech(); VP = null; }
   view = "dict";
   $("no").textContent = "用語辞典（全" + TERMS.length + "語・解説 " + Object.keys(EX).length + "語）"; $("sc").textContent = "";
-  var h = '<input type="text" id="dq" placeholder="用語・略語・意味・メモで検索（例：XSS、ぼっと）" aria-label="検索" value="' + esc(DQ.q) + '">';
+  var h = '<input type="text" id="dq" placeholder="用語・略語・意味・メモで検索（例：XSS、ぼっと、きょうい）" aria-label="検索" value="' + esc(DQ.q) + '">';
   h += '<p class="row"><select id="dch"><option value="">すべての章</option>' + Object.keys(CH).map(function (k) { return '<option value="' + esc(k) + '">' + esc(CH[k]) + '</option>'; }).join("") + '</select> ';
   h += '<select id="dimp"><option value="">重要度すべて</option><option value="2">◎だけ</option><option value="1">○以上</option></select></p>';
   h += '<div class="chips"><label><input type="checkbox" id="dfav"' + (DQ.fav ? " checked" : "") + '>★ お気に入りだけ（' + Object.keys(FAV).length + '）</label><label><input type="checkbox" id="dmemo"' + (DQ.memo ? " checked" : "") + '>メモがある用語だけ（' + Object.keys(MEMO).length + '）</label></div>';
@@ -1161,8 +1206,8 @@ function dlist() {
     if (DQ.memo && !MEMO[t.id]) return;
     var score = 0;
     if (q) {
-      var name = normQ(t.term), ab = abbrs(t.term).map(function (k) { return normQ(AB[k]); }).join(" ");
-      if (name.indexOf(q) === 0) score = 3; else if (name.indexOf(q) >= 0) score = 2;
+      var name = normQ(t.term), ab = abbrs(t.term).map(function (k) { return normQ(AB[k]); }).join(" "), ym = YM[t.id] || [];
+      if (name.indexOf(q) === 0 || ym.some(function (y) { return y.indexOf(q) === 0; })) score = 3; else if (name.indexOf(q) >= 0 || ym.some(function (y) { return y.indexOf(q) >= 0; })) score = 2;
       else if (normQ(t.key + t.mean + ab + (EX[t.id] ? EX[t.id].short : "") + (MEMO[t.id] || "")).indexOf(q) >= 0) score = 1;
       else return;
     }
@@ -1214,6 +1259,7 @@ function renderTerm() {
   }
   var a = abbrs(t.term + " " + t.mean);
   if (a.length) { h += '<h2>略語の正式な書き方</h2><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div>'; }
+  h += '<div id="tqs">' + tqList(t.id, 5) + '</div>';
   var sib = TERMS.filter(function (o) { return o.sec === t.sec && o !== t; });
   if (sib.length) h += '<h2>同じ節（' + esc(META.sections[t.sec]) + '）の用語</h2><p class="sib">' + sib.map(function (o) { return star(o) + '<a href="#" class="tl" data-id="' + o.id + '">' + esc(o.term) + '</a>'; }).join("　") + '</p>';
   h += askBtn(termAskText(t));
@@ -1222,7 +1268,7 @@ function renderTerm() {
   var sp = [];
   if (x && x.src) { if (x.src.text) sp.push('テキスト ' + x.src.text); if (x.src.tettei) sp.push('徹底攻略 ' + x.src.tettei); }
   h += '<p class="src">出典：' + esc(bookLong(t.book)) + (sp.length ? '<br>参照ページ：' + esc(sp.join('／')) : '') + '</p>';
-  $("ovbody").innerHTML = h;
+  $("ovbody").innerHTML = h; tqWire(t.id);
   var mt = null, mid = t.id, ta = $("memo"), saveMemo = function () { clearTimeout(mt); if (setMemo(mid, ta.value)) $("memomsg").textContent = "保存しました"; };
   ta.oninput = function () { $("memomsg").textContent = ""; clearTimeout(mt); mt = setTimeout(saveMemo, 1200); };
   ta.onblur = saveMemo;

@@ -18,6 +18,8 @@ const qaPath = path.join(data, "content/qa.json");
 content.qa = fs.existsSync(qaPath) ? json(qaPath) : { version: 0, items: [] };
 const qbPath = path.join(data, "content/qb.json");
 content.qb = fs.existsSync(qbPath) ? json(qbPath) : { version: 0, items: [] };
+const ymPath = path.join(data, "content/yomi.json");
+content.yomi = fs.existsSync(ymPath) ? json(ymPath) : { version: 0, items: {} };
 const pdir = path.join(data, "progress");
 const devices = fs.existsSync(pdir) ? fs.readdirSync(pdir).filter((f) => /^[a-z0-9]+\.json$/.test(f)).map((f) => json(path.join(pdir, f))).filter((d) => d.fmt === "sg-progress") : [];
 const version = (read(path.join(app, "app.js")).match(/APP_VERSION = "([^"]+)"/) || [])[1];

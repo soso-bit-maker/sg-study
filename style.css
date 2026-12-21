@@ -137,3 +137,4 @@ body.mocking .meta{position:sticky;z-index:4;background:var(--bg);padding:4px 0;
 .score small{font-size:.9rem;color:var(--sub)}.tiles.two{grid-template-columns:1fr 1fr}
 table.br td:nth-child(2){white-space:nowrap}table.br td:nth-child(3){width:26%}
 .scene table.sc td:first-child{min-width:6em}.swp{display:none}@media (max-width:560px){.swp{display:block}}
+.drow .dt.sm{font-weight:600;font-size:.92rem}
