@@ -47,3 +47,23 @@ table.dev{width:100%;border-collapse:collapse;font-size:.85rem}table.dev td{bord
 .toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--card);font-size:.88rem;border-radius:8px;padding:8px 14px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:92vw}
 .toast.on{opacity:.95}
 .err{color:var(--ng)}
+
+/* 用語辞典 */
+.btn.wide{display:block;width:100%;margin:0 0 6px}
+.drow{display:block;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);padding:9px 2px;cursor:pointer}
+.drow .dt{display:block;font-weight:700}.drow .dk{display:block;color:var(--sub);font-size:.84rem}
+.badge{display:inline-block;font-size:.7rem;font-weight:700;color:var(--ok);border:1px solid var(--ok);border-radius:4px;padding:0 4px;vertical-align:2px}
+a.tl{color:var(--acc);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;-webkit-overflow-scrolling:touch}
+.ov[hidden]{display:none}
+body.ovon{overflow:hidden}
+.ovbar{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;gap:8px;max-width:680px;margin:0 auto;padding:calc(8px + env(safe-area-inset-top)) 14px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
+.ovbar .gear{max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovbody{max-width:680px;margin:12px auto calc(40px + env(safe-area-inset-bottom))}
+@media (max-width:700px){.ovbody{margin:12px 14px calc(40px + env(safe-area-inset-bottom))}}
+h1.term{font-size:1.3rem;margin:2px 0 2px;line-height:1.5}
+.kw{color:var(--sub);font-weight:700;margin:0 0 10px}
+.box.short{border-left:4px solid var(--acc);font-size:1rem}
+.box.exam{border-left:4px solid var(--star)}
+ul.pl{margin:4px 0;padding-left:1.2em;font-size:.95rem}ul.pl li{margin:5px 0}
+.sib{font-size:.88rem;line-height:2}

@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.0.4";
+var APP_VERSION = "1.1.0";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -19,7 +19,7 @@ var toastT;
 function toast(msg) { var t = $("toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove("on"); }, 2600); }
 
 /* ---------- 教材データ ---------- */
-var META, TERMS = [], AB = {}, BYID = {}, ABRE = null, CH = {};
+var META, TERMS = [], AB = {}, BYID = {}, ABRE = null, CH = {}, EX = {};
 var IMPS = ["無印", "○", "◎"], SRCS = ["テキスト", "徹底攻略", "テキスト・徹底攻略"];
 function bookLong(b) {
   var B = META.books.map(function (x) { return x.short + "（『" + x.title + "』）"; });
@@ -30,6 +30,8 @@ function applyContent(c) {
   BYID = {}; TERMS.forEach(function (t) { BYID[t.id] = t; });
   var keys = Object.keys(AB).sort(function (a, b) { return b.length - a.length; }).map(function (s) { return s.replace(/[.*+?^${}()|[\]\\\/&]/g, "\\$&"); });
   ABRE = keys.length ? new RegExp("(^|[^A-Za-z0-9])(" + keys.join("|") + ")(?![A-Za-z0-9])", "g") : null;
+  EX = (c.explain && c.explain.items) || {};
+  buildLinks();
   initFilters();
 }
 function abbrs(text) {
@@ -84,14 +86,14 @@ async function putFileSafe(path, text, sha, msg) {
 }
 
 /* 教材ファイル：端末内（Cache Storage）に保存し、オフラインでも使う */
-var CFILES = ["meta", "terms", "abbr"];
+var CFILES = ["meta", "terms", "abbr", "explain"], OPTIONAL = { explain: '{"version":0,"items":{}}' };
 function ckey(f) { return new Request(location.origin + "/__sg-content/" + f + ".json"); }
 async function loadCached() {
   if (!window.caches) return null;
   var c = await caches.open("sg-content"), out = {};
   for (var i = 0; i < CFILES.length; i++) {
     var r = await c.match(ckey(CFILES[i]));
-    if (!r) return null;
+    if (!r) { if (OPTIONAL[CFILES[i]]) { out[CFILES[i]] = JSON.parse(OPTIONAL[CFILES[i]]); continue; } return null; }
     out[CFILES[i]] = await r.json();
   }
   return out;
@@ -102,8 +104,9 @@ async function fetchContent() {
     var f = CFILES[i], old = await c.match(ckey(f)), et = old && old.headers.get("x-etag");
     var r = await gh("contents/content/" + f + ".json?ref=" + encodeURIComponent(cfg.branch), { accept: RAW, headers: et ? { "If-None-Match": et } : null });
     if (r.status === 304) continue;
-    if (!r.ok) throw httpErr(r, "教材 " + f + ".json の取得");
-    var txt = await r.text(); JSON.parse(txt);
+    var txt;
+    if (r.status === 404 && OPTIONAL[f]) { if (old) continue; txt = OPTIONAL[f]; }
+    else { if (!r.ok) throw httpErr(r, "教材 " + f + ".json の取得"); txt = await r.text(); JSON.parse(txt); }
     await c.put(ckey(f), new Response(txt, { headers: { "content-type": "application/json", "x-etag": r.headers.get("etag") || "" } }));
     changed = true;
   }
@@ -282,6 +285,7 @@ function home() {
   $("no").textContent = "メニュー（全" + TERMS.length + "語）"; $("sc").textContent = "";
   var f = F[tab], nm = Object.keys(MM).length;
   var h = '<div class="tabs"><button class="tab' + (tab === "n" ? " on" : "") + '" data-t="n">通常モード</button><button class="tab' + (tab === "r" ? " on" : "") + '" data-t="r">復習（' + nm + '語）</button><button class="tab' + (tab === "v" ? " on" : "") + '" data-t="v">音声モード</button></div>';
+  h += '<button class="btn wide" id="todict">用語辞典を開く（解説 ' + Object.keys(EX).length + '語）</button>';
   h += '<h2>章</h2>';
   Object.keys(CH).forEach(function (k) {
     var a = TERMS.filter(function (q) { return String(q.ch) === k; }), s = a.filter(function (q) { return MS[q.id]; }).length, m = a.filter(function (q) { return MM[q.id]; }).length;
@@ -318,6 +322,7 @@ function home() {
   if ($("min")) { $("min").value = f.min; $("min").onchange = function () { f.min = +this.value; saveF(); cnt(); }; }
   if ($("size")) { $("size").value = size; $("size").onchange = function () { size = this.value; LS.set("size", size); }; }
   $("go").onclick = function () { tab === "v" ? startVoice() : start(tab === "r"); };
+  $("todict").onclick = dict;
   if (tab === "v") {
     var minSync = function () { $("min").style.display = f.range === "miss" ? "" : "none"; };
     $("range").value = f.range; $("range").onchange = function () { f.range = this.value; saveF(); minSync(); cnt(); }; minSync();
@@ -367,9 +372,10 @@ function answer(q, opts, i) {
   $("sc").textContent = "正解 " + right;
   $("box").querySelectorAll(".opt").forEach(function (b, k) { b.disabled = true; if (opts[k] === q) b.classList.add("ok"); else if (k === i) b.classList.add("ng"); });
   var h = '<p class="res ' + (ok ? 'ok">○ 正解' : 'ng">× 不正解') + '　答え：' + esc(q.term) + '</p>';
+  h += '<button class="btn alt" data-dict="' + q.id + '">' + esc(q.term) + ' を辞典で詳しく見る' + (EX[q.id] ? '（解説あり）' : '') + '</button>';
   h += '<div class="box"><p><b>キーワード：</b>' + esc(q.key) + '</p><p><b>意味：</b>' + esc(q.mean) + '</p><p><b>分類：</b>' + place(q) + '</p><p><b>重要度：</b>' + (q.imp ? star(q) : '無印') + '</p><p><b>出典：</b>' + esc(bookLong(q.book)) + '</p></div>';
   h += '<h2>ほかの選択肢との違い</h2><div class="box"><dl>';
-  opts.forEach(function (o) { if (o !== q) h += '<dt>' + star(o) + esc(o.term) + '</dt><dd><b>' + esc(o.key) + '</b>。' + esc(o.mean) + '<br><span class="src">出典：' + SRCS[o.book] + '</span></dd>'; });
+  opts.forEach(function (o) { if (o !== q) h += '<dt>' + star(o) + tlink(o) + '</dt><dd><b>' + esc(o.key) + '</b>。' + esc(o.mean) + '<br><span class="src">出典：' + SRCS[o.book] + '</span></dd>'; });
   h += '</dl></div>';
   var a = abbrs(opts.map(function (o) { return o.term + " " + o.key + " " + o.mean; }).join(" "));
   if (a.length) { h += '<h2>略語の正式な書き方</h2><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div>'; }
@@ -383,7 +389,7 @@ function result() {
   view = "result";
   $("no").textContent = "結果"; $("sc").textContent = "";
   var h = '<p class="score">' + right + ' / ' + list.length + '</p><p>正答率 ' + Math.round(right / list.length * 100) + '%</p>';
-  if (wrong.length) { h += '<h2>今回間違えた用語</h2><dl>'; wrong.forEach(function (q) { h += '<dt>' + star(q) + esc(q.term) + '</dt><dd>' + esc(q.key) + '</dd>'; }); h += '</dl>'; }
+  if (wrong.length) { h += '<h2>今回間違えた用語</h2><dl>'; wrong.forEach(function (q) { h += '<dt>' + star(q) + tlink(q) + '</dt><dd>' + esc(q.key) + '</dd>'; }); h += '</dl>'; }
   h += '<button class="btn" id="again">同じ条件で続ける</button><button class="btn alt" id="home">メニューへ</button>';
   $("box").innerHTML = h;
   $("again").onclick = function () { pool(mode ? "r" : "n").length ? start(mode) : home(); }; $("home").onclick = home;
@@ -391,11 +397,146 @@ function result() {
 }
 document.addEventListener("keydown", function (e) {
   if (e.ctrlKey || e.metaKey || e.altKey || /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  if (DS.length) { if (e.key === "Escape") closeTerm(); return; }
   if (VP && $("vp")) { if (e.key === " ") { e.preventDefault(); $("vp").click(); } else if (e.key === "ArrowRight") $("vnext").click(); else if (e.key === "ArrowLeft" && !$("vprev").disabled) $("vprev").click(); return; }
   if (view !== "quiz") return;
   var b = $("box").querySelectorAll(".opt")[+e.key - 1];
   if (b && !b.disabled) b.click();
 });
+
+/* ---------- 用語辞典 ---------- */
+/* 用語名（かっこ内の別名も含む）を本文中から見つけてリンクにする */
+var LINKRE = null, ALIAS = {};
+/* 一般的すぎてリンクすると読みにくくなる語 */
+var LINKSTOP = ["サーバ", "データ", "ファイル", "ネットワーク", "パスワード", "ログ", "システム", "情報", "認証", "利用者", "プログラム", "ソフトウェア", "コンピュータ", "セキュリティ", "攻撃", "管理者", "アクセス", "メール", "インターネット"];
+function reEsc(x) { return x.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&"); }
+function buildLinks() {
+  ALIAS = {}; var al = [];
+  TERMS.forEach(function (t) {
+    var names = [t.term], m = t.term.match(/^(.+?)（(.+)）$/);
+    if (m) { names.push(m[1]); m[2].split(/[、・，,]/).forEach(function (x) { names.push(x); }); }
+    names.forEach(function (n) {
+      n = n.trim();
+      if (n.length < 2 || ALIAS[n] || /^[A-Za-z0-9]{1,2}$/.test(n) || LINKSTOP.indexOf(n) >= 0) return;
+      ALIAS[n] = t.id; al.push(n);
+    });
+  });
+  al.sort(function (a, b) { return b.length - a.length; });
+  try { LINKRE = al.length ? new RegExp("(?<![A-Za-z0-9ァ-ヺー])(?:" + al.map(reEsc).join("|") + ")(?![A-Za-z0-9ァ-ヺー])", "g") : null; }
+  catch (e) { LINKRE = null; }
+}
+function linkify(s, self, used) {
+  s = String(s); if (!LINKRE) return esc(s);
+  var out = "", last = 0, m; LINKRE.lastIndex = 0;
+  while ((m = LINKRE.exec(s))) {
+    var id = ALIAS[m[0]];
+    out += esc(s.slice(last, m.index));
+    if (id && id !== self && !used[id]) { used[id] = 1; out += '<a href="#" class="tl" data-id="' + id + '">' + esc(m[0]) + '</a>'; }
+    else out += esc(m[0]);
+    last = m.index + m[0].length;
+  }
+  return out + esc(s.slice(last));
+}
+function tlink(t) { return '<a href="#" class="tl" data-id="' + t.id + '">' + esc(t.term) + '</a>' + (EX[t.id] ? ' <span class="badge">解説</span>' : ''); }
+document.addEventListener("click", function (e) {
+  var a = e.target.closest && e.target.closest("[data-id].tl, [data-dict]");
+  if (!a) return;
+  e.preventDefault(); openTerm(a.dataset.id || a.dataset.dict);
+});
+
+/* 一覧（検索） */
+var DQ = { q: "", ch: "", imp: "", ex: false, n: 60 };
+function normQ(s) {
+  return String(s).toLowerCase().replace(/[ぁ-ゖ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); })
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[\s　]/g, "");
+}
+function dict() {
+  if (VP) { stopSpeech(); VP = null; }
+  view = "dict";
+  $("no").textContent = "用語辞典（全" + TERMS.length + "語・解説 " + Object.keys(EX).length + "語）"; $("sc").textContent = "";
+  var h = '<input type="text" id="dq" placeholder="用語・略語・意味で検索（例：XSS、ぼっと）" aria-label="検索" value="' + esc(DQ.q) + '">';
+  h += '<p class="row"><select id="dch"><option value="">すべての章</option>' + Object.keys(CH).map(function (k) { return '<option value="' + esc(k) + '">' + esc(CH[k]) + '</option>'; }).join("") + '</select> ';
+  h += '<select id="dimp"><option value="">重要度すべて</option><option value="2">◎だけ</option><option value="1">○以上</option></select></p>';
+  h += '<label class="row"><input type="checkbox" id="dex"' + (DQ.ex ? " checked" : "") + '>詳しい解説がある用語だけ</label>';
+  h += '<p class="count" id="dcnt"></p><div id="dlist"></div><button class="btn" id="dback">メニューへ戻る</button>';
+  $("box").innerHTML = h;
+  $("dch").value = DQ.ch; $("dimp").value = DQ.imp;
+  $("dq").oninput = function () { DQ.q = this.value; DQ.n = 60; dlist(); };
+  $("dch").onchange = function () { DQ.ch = this.value; DQ.n = 60; dlist(); };
+  $("dimp").onchange = function () { DQ.imp = this.value; DQ.n = 60; dlist(); };
+  $("dex").onchange = function () { DQ.ex = this.checked; DQ.n = 60; dlist(); };
+  $("dback").onclick = home;
+  dlist(); scrollTo(0, 0);
+}
+function dlist() {
+  var q = normQ(DQ.q), res = [];
+  TERMS.forEach(function (t) {
+    if (DQ.ch && String(t.ch) !== DQ.ch) return;
+    if (DQ.imp && t.imp < +DQ.imp) return;
+    if (DQ.ex && !EX[t.id]) return;
+    var score = 0;
+    if (q) {
+      var name = normQ(t.term), ab = abbrs(t.term).map(function (k) { return normQ(AB[k]); }).join(" ");
+      if (name.indexOf(q) === 0) score = 3; else if (name.indexOf(q) >= 0) score = 2;
+      else if (normQ(t.key + t.mean + ab + (EX[t.id] ? EX[t.id].short : "")).indexOf(q) >= 0) score = 1;
+      else return;
+    }
+    res.push([score, t]);
+  });
+  res.sort(function (a, b) { return b[0] - a[0]; });
+  $("dcnt").textContent = res.length + "語";
+  var h = '';
+  res.slice(0, DQ.n).forEach(function (r) {
+    var t = r[1];
+    h += '<button class="drow" data-dict="' + t.id + '"><span class="dt">' + star(t) + esc(t.term) + (EX[t.id] ? ' <span class="badge">解説</span>' : '') + '</span><span class="dk">' + esc(t.key) + '</span></button>';
+  });
+  if (res.length > DQ.n) h += '<button class="btn alt" id="dmore">さらに表示（残り ' + (res.length - DQ.n) + '語）</button>';
+  $("dlist").innerHTML = h;
+  if ($("dmore")) $("dmore").onclick = function () { DQ.n += 100; dlist(); };
+}
+
+/* 詳細（画面の上に重ねて表示。閉じると元の画面に戻る） */
+var DS = [];
+function openTerm(id) {
+  if (!BYID[id]) return;
+  if (DS[DS.length - 1] === id) return;
+  DS.push(id);
+  try { history.pushState({ sgdict: DS.length }, ""); } catch (e) { }
+  renderTerm();
+}
+function closeTerm() { var n = DS.length; if (!n) return; DS = []; renderTerm(); try { history.go(-n); } catch (e) { } }
+window.addEventListener("popstate", function () { if (DS.length) { DS.pop(); renderTerm(); } });
+function renderTerm() {
+  var ov = $("ov");
+  if (!DS.length) { ov.hidden = true; document.body.classList.remove("ovon"); return; }
+  var t = BYID[DS[DS.length - 1]], x = EX[t.id], used = {}, L = function (s) { return linkify(s, t.id, used); };
+  var h = '<p class="ch">' + place(t) + '</p><h1 class="term">' + star(t) + esc(t.term) + '</h1>';
+  h += '<p class="kw">' + esc(t.key) + '</p>';
+  if (x) {
+    h += '<div class="box short"><p>' + L(x.short) + '</p></div>';
+    if (x.points && x.points.length) h += '<h2>ポイント</h2><ul class="pl">' + x.points.map(function (p) { return '<li>' + L(p) + '</li>'; }).join("") + '</ul>';
+    if (x.example) h += '<h2>具体例</h2><div class="box"><p>' + L(x.example) + '</p></div>';
+    if (x.measures && x.measures.length) h += '<h2>対策</h2><ul class="pl">' + x.measures.map(function (p) { return '<li>' + L(p) + '</li>'; }).join("") + '</ul>';
+    if (x.diff && x.diff.length) {
+      h += '<h2>似た用語との違い</h2><div class="box"><dl>';
+      x.diff.forEach(function (d) { var o = null; TERMS.some(function (tt) { if (tt.term === d[0]) { o = tt; return true; } }); h += '<dt>' + (o ? tlink(o) : esc(d[0])) + '</dt><dd>' + L(d[1]) + '</dd>'; });
+      h += '</dl></div>';
+    }
+    if (x.exam) h += '<h2>試験でのポイント</h2><div class="box exam"><p>' + L(x.exam) + '</p></div>';
+    if (x.origin) h += '<h2>語源</h2><p>' + L(x.origin) + '</p>';
+  } else {
+    h += '<div class="box"><p>' + L(t.mean) + '</p></div><p class="note">詳しい解説は準備中です。</p>';
+  }
+  var a = abbrs(t.term + " " + t.mean);
+  if (a.length) { h += '<h2>略語の正式な書き方</h2><div class="box"><dl>'; a.forEach(function (k) { h += '<dt>' + esc(k) + '</dt><dd>' + esc(AB[k]) + '</dd>'; }); h += '</dl></div>'; }
+  var sib = TERMS.filter(function (o) { return o.sec === t.sec && o !== t; });
+  if (sib.length) h += '<h2>同じ節（' + esc(META.sections[t.sec]) + '）の用語</h2><p class="sib">' + sib.map(function (o) { return star(o) + '<a href="#" class="tl" data-id="' + o.id + '">' + esc(o.term) + '</a>'; }).join("　") + '</p>';
+  h += '<h2>自分の記録</h2><p>解答 ' + (MS[t.id] || 0) + '回・復習リスト ' + (MM[t.id] ? '入っている（間違い ' + MM[t.id] + '回）' : '入っていない') + '</p>';
+  h += '<p class="src">出典：' + esc(bookLong(t.book)) + (x && x.src && x.src.text ? '（テキスト ' + esc(x.src.text) + '）' : '') + '</p>';
+  $("ovbody").innerHTML = h;
+  $("ovback").textContent = DS.length > 1 ? "← " + BYID[DS[DS.length - 2]].term : "← 戻る";
+  ov.hidden = false; document.body.classList.add("ovon"); ov.scrollTop = 0;
+}
 
 /* ---------- 音声モード ---------- */
 var V = LS.get("voice", { kind: "recall", rate: 1, gap: 4, rep: 1, order: "rand", num: "20", voice: "" });
@@ -592,6 +733,9 @@ function settings() {
 
 /* ---------- 起動 ---------- */
 $("gear").onclick = settings;
+$("dictbtn").onclick = function () { if (META) dict(); };
+$("ovback").onclick = function () { try { history.back(); } catch (e) { DS.pop(); renderTerm(); } };
+$("ovclose").onclick = closeTerm;
 $("logo").onclick = function () { if (META) home(); };
 function fatal(msg) {
   view = "error"; $("no").textContent = "";
