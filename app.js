@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.8.0";
+var APP_VERSION = "1.8.1";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -333,8 +333,8 @@ document.addEventListener("click", function (e) {
 function clearMiss(id) { var r = mine(id); r.x = now(); r.m = 0; srsSet(id, 5, sod(now()) + IV[5] * DAY); touch(); }
 function clearAllMiss() { P.G = now(); Object.keys(P.terms).forEach(function (k) { P.terms[k].m = 0; }); touch(); }
 var PU = P.u;   // この画面が最後に読み書きした記録の時刻。違っていたら、別のタブが書き込んでいる
-function reloadP() {
-  var s = LS.get("prog", null); if (!s || !s.terms || s.u === PU) return false;
+function reloadP(v) {   // v：別のタブが書いた内容（storageイベントで届いたもの）。ほぼ同時に書いて上書きし合っても、両方を残すために使う
+  var s = v || LS.get("prog", null); if (!s || !s.terms || s.u === PU) return false;
   P = mergeP(P, s); PU = s.u;
   var y = LS.get("sync", null), d = SY.dirty || JSON.stringify(P) !== JSON.stringify(cleanP(s));
   if (y && y.last > SY.last) { d = d || y.dirty; SY = y; }
@@ -345,8 +345,8 @@ function persist() {
   var ok = LS.set("prog", P); if (ok) PU = P.u; ok = LS.set("sync", SY) && ok;
   warn("save", ok ? "" : "この端末に記録を保存できませんでした（保存領域がいっぱいの可能性があります）。アプリを閉じる前に、記録を書き出してください。", [["記録を書き出す", function () { download("SG-Study-progress-" + stamp() + ".json", JSON.stringify(bundle())); }]]);
 }
-function otherTab() { if (!reloadP()) return; recompute(); showSync(); redrawHome(); }
-window.addEventListener("storage", function (e) { if (e.key === PFX + "prog") otherTab(); });
+function otherTab(v) { if (!reloadP(v)) return; if (v && SY.dirty) scheduleSync(); recompute(); showSync(); redrawHome(); }
+window.addEventListener("storage", function (e) { if (e.key !== PFX + "prog") return; var v = null; try { v = JSON.parse(e.newValue); } catch (x) { } otherTab(v); });
 window.addEventListener("pageshow", function () { if (META) otherTab(); });
 /* ホームの描き直し。入力中や設定欄を開いている間はしない */
 function redrawHome() {
@@ -411,10 +411,10 @@ async function pullOwn(sha) {
 async function push() {
   if (!SY.dirty) return;
   for (var i = 0; i < 3; i++) {
-    var u = P.u, r = await putFile(myPath(), JSON.stringify(P), SY.mySha, "記録: " + DEV.name);
+    var u = P.u, o = P, r = await putFile(myPath(), JSON.stringify(P), SY.mySha, "記録: " + DEV.name);
     if (r.status === 409 || r.status === 422) { var s = await fileSha(myPath()); if (s) await pullOwn(s); else SY.mySha = null; SY.dirty = true; continue; }
     if (!r.ok) throw httpErr(r, "記録の保存");
-    SY.mySha = (await r.json()).content.sha; lastPush = now(); if (P.u === u) SY.dirty = false; return;
+    SY.mySha = (await r.json()).content.sha; lastPush = now(); if (P === o && P.u === u) SY.dirty = false; return;   // 送信中に別のタブの記録が加わったときは、次の同期で送る
   }
   throw new Error("記録の保存が重なりました。少し待ってから、もう一度同期してください");
 }
