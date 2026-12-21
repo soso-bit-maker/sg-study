@@ -487,7 +487,8 @@ function setup(msg) {
   h += '<li><b>Token name</b>：<code>SG Study</code>（端末名を付けてもよい）</li>';
   h += '<li><b>Expiration</b>：長めの期限を選ぶ（切れたら作り直して入れ直します）</li>';
   h += '<li><b>Repository access</b>：<b>Only select repositories</b> → <code>' + esc(cfg.repo || "sg-study-data") + '</code> だけを選ぶ</li>';
-  h += '<li><b>Permissions</b> → Repository permissions → <b>Contents</b> を <b>Read and write</b> にする（ほかは触らない）</li>';
+  h += '<li><b>Permissions</b> 欄で <b>Repositories</b> タブを選ぶ（Account タブは何も選ばない）</li>';
+  h += '<li><b>＋ Add permissions</b> → <code>Contents</code> を検索してチェック → 一覧を閉じ、Contents の行の <b>Access</b> を <b>Read and write</b> に変える（Metadata は自動で入るのでそのまま）</li>';
   h += '<li>一番下の <b>Generate token</b> を押し、表示された <code>github_pat_…</code> をコピー</li></ol>';
   h += '<h2>接続先</h2>';
   h += '<label class="f" for="owner">GitHubのユーザー名</label><input type="text" id="owner" autocomplete="username" autocapitalize="off" spellcheck="false" value="' + esc(cfg.owner) + '">';
