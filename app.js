@@ -1,6 +1,6 @@
 /* SG Study — 情報セキュリティマネジメント試験 学習アプリ */
 "use strict";
-var APP_VERSION = "1.1.1";
+var APP_VERSION = "1.1.2";
 var EMB = window.SG_EMBED || null;          // スタンドアロン版ではデータが埋め込まれる
 var PFX = EMB ? "sgo_" : "sg_";             // 保存領域の名前（オンライン版とスタンドアロン版で分ける）
 var API = "https://api.github.com";
@@ -262,7 +262,7 @@ async function buildOffline() {
 }
 
 /* ---------- 出題条件 ---------- */
-var view = "home", tab = "n", F, size = LS.get("size", "10"), list, idx, right, wrong, mode, done;
+var view = "home", tab = "n", F, size = LS.get("qsize", "5"), list, idx, right, wrong, mode, done;
 function initFilters() {
   F = LS.get("filters", null) || { n: { ch: {}, imp: { 2: true, 1: true, 0: true }, unseen: false }, r: { ch: {}, imp: { 2: true, 1: true, 0: true }, min: 1 }, v: { ch: {}, imp: { 2: true, 1: true, 0: true }, range: "all", min: 1 } };
   Object.keys(CH).forEach(function (k) { ["n", "r", "v"].forEach(function (t) { if (!(k in F[t].ch)) F[t].ch[k] = true; }); });
@@ -320,7 +320,7 @@ function home() {
   $("all").onclick = function () { var on = ![].every.call(cbs, function (c) { return c.checked; }); cbs.forEach(function (c) { c.checked = on; f.ch[c.dataset.k] = on; }); saveF(); cnt(); };
   if ($("unseen")) $("unseen").onchange = function () { f.unseen = this.checked; saveF(); cnt(); };
   if ($("min")) { $("min").value = f.min; $("min").onchange = function () { f.min = +this.value; saveF(); cnt(); }; }
-  if ($("size")) { $("size").value = size; $("size").onchange = function () { size = this.value; LS.set("size", size); }; }
+  if ($("size")) { $("size").value = size; $("size").onchange = function () { size = this.value; LS.set("qsize", size); }; }
   $("go").onclick = function () { tab === "v" ? startVoice() : start(tab === "r"); };
   $("todict").onclick = dict;
   if (tab === "v") {
