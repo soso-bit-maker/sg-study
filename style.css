@@ -67,3 +67,37 @@ h1.term{font-size:1.3rem;margin:2px 0 2px;line-height:1.5}
 .box.exam{border-left:4px solid var(--star)}
 ul.pl{margin:4px 0;padding-left:1.2em;font-size:.95rem}ul.pl li{margin:5px 0}
 .sib{font-size:.88rem;line-height:2}
+
+/* ホーム：試験日・今日の目標・習熟度マップ */
+:root{--m1:#84b9f3;--m2:#338ced;--m3:#1b64be;--m4:#0e3d7e;--mt1:#16212f;--mt2:#16212f;--mt3:#fff;--mt4:#fff;--c1:#2370cd}
+@media (prefers-color-scheme:dark){:root{--m1:#1757ac;--m2:#257de0;--m3:#519ced;--m4:#9dc8f7;--mt1:#e7edf5;--mt2:#fff;--mt3:#0f1620;--mt4:#0f1620;--c1:#519ced}}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 6px}
+.tile{display:flex;flex-direction:column;background:var(--bg);border-radius:8px;padding:8px 10px;min-width:0}
+.tl1{font-size:.75rem;color:var(--sub);font-weight:700}.tl2{font-size:.72rem;color:var(--sub)}
+.tv{font-size:1.45rem;font-weight:700;line-height:1.3;white-space:nowrap}.tv small{font-size:.75rem;color:var(--sub)}
+.bar{display:block;height:6px;border-radius:3px;background:var(--line);margin:3px 0 2px;overflow:hidden}.bar i{display:block;height:100%;background:var(--c1);border-radius:3px}
+.dbtns{display:flex;flex-wrap:wrap}.dbtns .btn{margin-top:8px}
+#goalf{margin-top:10px}#goalf input[type=date]{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+.map{display:flex;flex-direction:column;gap:3px}
+.mrow{display:flex;align-items:center;gap:6px}.mch{flex:0 0 2.4em;font-size:.78rem;font-weight:700;color:var(--sub)}
+.mcells{flex:1;display:grid;grid-template-columns:repeat(10,1fr);gap:2px}
+.mc{display:inline-block;height:30px;min-width:0;padding:0;border:0;border-radius:4px;font-size:.72rem;font-weight:700;cursor:pointer;background:var(--bg);color:var(--sub);box-shadow:inset 0 0 0 1px var(--line)}
+.mc.s1{background:var(--m1);color:var(--mt1);box-shadow:none}.mc.s2{background:var(--m2);color:var(--mt2);box-shadow:none}
+.mc.s3{background:var(--m3);color:var(--mt3);box-shadow:none}.mc.s4{background:var(--m4);color:var(--mt4);box-shadow:none}
+.mc.sel{outline:2px solid var(--ink);outline-offset:1px}
+.legend{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:.75rem;color:var(--sub);margin:6px 0 0}
+.legend i.mc{width:14px;height:14px;vertical-align:-2px;margin-right:4px;cursor:default}
+#msel .box{margin-top:8px}
+.again{color:var(--star);font-weight:700;font-size:.85rem;margin:0 0 4px}
+.nextdue{font-size:.85rem;color:var(--sub);margin:0 0 4px}
+/* 学習記録 */
+svg.chart{display:block;max-width:100%;height:auto}
+svg.chart .grid{stroke:var(--line);stroke-width:1}svg.chart .base{stroke:var(--sub);stroke-width:1}
+svg.chart .ax{fill:var(--sub);font-size:11px}
+svg.chart .mk{fill:var(--c1)}svg.chart .ln{fill:none;stroke:var(--c1);stroke-width:2;stroke-linejoin:round}
+svg.chart .dot{fill:var(--c1);stroke:var(--card);stroke-width:2}
+svg.chart .hit{fill:transparent;cursor:pointer}svg.chart .hit.on{fill:var(--ink);fill-opacity:.07}
+.cap{font-size:.82rem;color:var(--sub);margin:2px 0 0;min-height:1.4em}
+details{margin-top:8px;font-size:.88rem}summary{cursor:pointer;color:var(--acc)}
+.wkr{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:6px 0}.wkr .btn{margin:0;flex:0 0 auto}
+@media (max-width:420px){.tv{font-size:1.2rem}.mc{height:26px}}
